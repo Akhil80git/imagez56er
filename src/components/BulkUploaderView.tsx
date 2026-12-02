@@ -41,11 +41,13 @@ interface BulkUploaderViewProps {
   owner: string;
   repo: string;
   branch: string;
+  canPush?: boolean;
   existingFolders: string[];
   recentFolders: string[];
   existingImageCountsByFolder: Record<string, number>;
   onUploadComplete: (uploadedFolder: string) => void;
   onNavigateRepo: () => void;
+  onNavigateVault: () => void;
 }
 
 type NamingMode = 'prefix' | 'original';
@@ -58,11 +60,13 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
   owner,
   repo,
   branch,
+  canPush = true,
   existingFolders,
   recentFolders,
   existingImageCountsByFolder,
   onUploadComplete,
   onNavigateRepo,
+  onNavigateVault,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const queueRef = useRef<QueuedUploadItem[]>([]);
@@ -349,6 +353,27 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
           </p>
         </div>
       </div>
+
+      {!canPush && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>
+              Your current token only has <strong>read access</strong> to <span className="font-mono">{owner}/{repo}</span>. In GitHub Fine-grained PAT settings, set <strong>Repository access</strong> to &ldquo;All repositories&rdquo; (or select this repo) and set <strong>Contents</strong> permission to <strong>Read and write</strong>.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onNavigateVault}
+            className="rounded-lg bg-amber-900 px-3 py-1.5 font-medium text-white hover:bg-amber-800 whitespace-nowrap shrink-0 dark:bg-amber-600 dark:hover:bg-amber-500"
+          >
+            Update Token
+          </button>
+        </div>
+      )}
 
       {/* Category Folder & Naming Rules Bar */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-5 dark:border-slate-800 dark:bg-slate-900">
@@ -747,9 +772,30 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
                       )}
 
                       {item.status === 'error' && item.error && (
-                        <div className="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400">
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                          <span>{item.error}</span>
+                        <div className="space-y-1.5">
+                          <div className="flex items-start gap-1.5 text-xs text-red-600 dark:text-red-400">
+                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span>{item.error}</span>
+                          </div>
+                          {/personal access token|403|write|permission/i.test(item.error) && (
+                            <div className="flex flex-wrap items-center gap-2 pl-5">
+                              <button
+                                type="button"
+                                onClick={onNavigateVault}
+                                className="rounded bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+                              >
+                                Update Token in Vault
+                              </button>
+                              <a
+                                href="https://github.com/settings/tokens/new?description=GitCDN%20Studio&scopes=public_repo"
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                              >
+                                Create Classic Token (public_repo pre-selected) →
+                              </a>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

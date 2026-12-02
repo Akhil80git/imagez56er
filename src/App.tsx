@@ -579,11 +579,19 @@ export default function App() {
                 owner={prefs.owner}
                 repo={prefs.repo}
                 branch={prefs.branch}
+                canPush={
+                  repos.find(
+                    (r) =>
+                      r.owner.login.toLowerCase() === prefs.owner.toLowerCase() &&
+                      r.name.toLowerCase() === prefs.repo.toLowerCase()
+                  )?.permissions?.push ?? true
+                }
                 existingFolders={folders}
                 recentFolders={prefs.recentFolders}
                 existingImageCountsByFolder={existingImageCountsByFolder}
                 onUploadComplete={handleUploadComplete}
                 onNavigateRepo={() => navigateTo('repo')}
+                onNavigateVault={() => navigateTo('vault')}
               />
             )}
 

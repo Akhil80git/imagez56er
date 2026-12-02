@@ -7,6 +7,8 @@ export interface GitHubUser {
   name: string | null;
   avatar_url: string;
   html_url: string;
+  oauthScopes?: string[];
+  tokenKind?: 'classic' | 'fine-grained' | 'unknown';
 }
 
 export interface GitHubRepo {
@@ -25,6 +27,13 @@ export interface GitHubRepo {
     name: string;
     spdx_id: string | null;
   } | null;
+  permissions?: {
+    admin?: boolean;
+    maintain?: boolean;
+    push?: boolean;
+    triage?: boolean;
+    pull?: boolean;
+  };
   updated_at: string;
 }
 
@@ -57,10 +66,15 @@ function getHeaders(token: string): HeadersInit {
 async function parseGitHubError(res: Response): Promise<string> {
   try {
     const data = (await res.json()) as { message?: string; errors?: Array<{ message?: string }> };
-    if (data?.errors && data.errors.length > 0 && data.errors[0]?.message) {
-      return `${data.message ?? 'GitHub API Error'}: ${data.errors[0].message}`;
+    const rawMsg =
+      data?.errors && data.errors.length > 0 && data.errors[0]?.message
+        ? `${data.message ?? 'GitHub API Error'}: ${data.errors[0].message}`
+        : data?.message || `GitHub API returned status ${res.status}`;
+
+    if (res.status === 403 && /resource not accessible by personal access token/i.test(rawMsg)) {
+      return `${rawMsg}. Your Fine-grained PAT needs Repository Access set to "All repositories" (or "Only select repositories" with this repo chosen) AND Repository permissions → Contents set to "Read and write" (not "Public Repositories (read-only)").`;
     }
-    return data?.message || `GitHub API returned status ${res.status}`;
+    return rawMsg;
   } catch {
     return `GitHub API returned status ${res.status}`;
   }
@@ -136,7 +150,27 @@ export async function verifyGitHubToken(token: string): Promise<GitHubUser> {
   if (!res.ok) {
     throw new Error(await parseGitHubError(res));
   }
-  return (await res.json()) as GitHubUser;
+  const user = (await res.json()) as GitHubUser;
+  const rawScopes = res.headers.get('X-OAuth-Scopes');
+  const trimmed = token.trim();
+  const tokenKind: GitHubUser['tokenKind'] = trimmed.startsWith('github_pat_')
+    ? 'fine-grained'
+    : trimmed.startsWith('ghp_')
+      ? 'classic'
+      : 'unknown';
+
+  const oauthScopes = rawScopes
+    ? rawScopes
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+
+  return {
+    ...user,
+    tokenKind,
+    oauthScopes,
+  };
 }
 
 export async function listUserRepositories(token: string): Promise<GitHubRepo[]> {
@@ -277,9 +311,7 @@ export async function listRepoImages(
   const images: RepoImageItem[] = [];
 
   for (const item of data.tree ?? []) {
-    if (item.type === 'tree') {
-      folderSet.add(item.path);
-    } else if (item.type === 'blob' && isImagePath(item.path)) {
+    if (item.type === 'blob' && isImagePath(item.path)) {
       const parts = item.path.split('/');
       const name = parts[parts.length - 1];
       const folder = parts.length > 1 ? parts.slice(0, -1).join('/') : 'root';

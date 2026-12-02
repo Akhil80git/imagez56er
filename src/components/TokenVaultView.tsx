@@ -150,7 +150,13 @@ export const TokenVaultView: React.FC<TokenVaultViewProps> = ({
                       <span aria-hidden="true">·</span>
                       <span className="font-mono">{vaultMeta.tokenHint}</span>
                       <span aria-hidden="true">·</span>
-                      <span>AES-256-GCM</span>
+                      <span>
+                        {githubUser.tokenKind === 'fine-grained'
+                          ? 'Fine-grained PAT'
+                          : githubUser.tokenKind === 'classic'
+                            ? 'Classic PAT'
+                            : 'AES-256-GCM'}
+                      </span>
                     </>
                   )}
                 </div>
@@ -176,6 +182,17 @@ export const TokenVaultView: React.FC<TokenVaultViewProps> = ({
               </button>
             </div>
           </div>
+
+          {githubUser.tokenKind === 'classic' &&
+            !githubUser.oauthScopes?.includes('repo') &&
+            !githubUser.oauthScopes?.includes('public_repo') && (
+              <div className="flex items-start gap-2.5 border-b border-amber-200 bg-amber-50 px-6 py-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>
+                  This Classic PAT does not have <code className="font-mono">public_repo</code> or <code className="font-mono">repo</code> scope, so uploads will be rejected. Click <strong>Update Token</strong> to save a token with write access.
+                </span>
+              </div>
+            )}
 
           <div className="grid grid-cols-1 divide-y divide-slate-200 sm:grid-cols-3 sm:divide-x sm:divide-y-0 dark:divide-slate-800">
             <div className="px-6 py-4">
@@ -403,9 +420,9 @@ export const TokenVaultView: React.FC<TokenVaultViewProps> = ({
             {showPatGuide && (
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 space-y-2 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                 <div className="font-semibold text-slate-900 dark:text-slate-100">
-                  Required GitHub Token Permissions
+                  Required GitHub Token Permissions (to allow uploads)
                 </div>
-                <ol className="list-decimal space-y-1 pl-4">
+                <ol className="list-decimal space-y-1.5 pl-4">
                   <li>
                     Open{' '}
                     <a
@@ -415,14 +432,23 @@ export const TokenVaultView: React.FC<TokenVaultViewProps> = ({
                       className="font-medium text-blue-600 hover:underline dark:text-blue-400"
                     >
                       GitHub Fine-grained Tokens
+                    </a>
+                    , and under <strong>Repository access</strong> choose <strong>All repositories</strong> or <strong>Only select repositories</strong> (do <em>not</em> select &ldquo;Public Repositories (read-only)&rdquo;, because that blocks uploads).
+                  </li>
+                  <li>
+                    Expand <strong>Repository permissions</strong> and set <strong>Contents</strong> to <strong>Read and write</strong> (Metadata stays Read-only).
+                  </li>
+                  <li>
+                    Alternatively, you can use a{' '}
+                    <a
+                      href="https://github.com/settings/tokens/new?scopes=public_repo"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-medium text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      Classic Token
                     </a>{' '}
-                    (or Classic Tokens with <code className="font-mono">public_repo</code> / <code className="font-mono">repo</code> scope).
-                  </li>
-                  <li>
-                    Under Repository permissions, grant <strong>Contents: Read and write</strong> and <strong>Metadata: Read-only</strong>.
-                  </li>
-                  <li>
-                    If you want to create new repositories from this dashboard, also grant <strong>Administration: Read and write</strong> (or use a Classic Token with <code className="font-mono">public_repo</code>).
+                    with the <code className="font-mono">public_repo</code> (or <code className="font-mono">repo</code>) scope checked.
                   </li>
                 </ol>
               </div>
