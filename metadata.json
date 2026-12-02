@@ -1,0 +1,6 @@
+{
+  "name": "GitCDN Studio",
+  "description": "Direct GitHub image uploader and jsDelivr CDN asset dashboard with encrypted local token vault and MIT license automation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
