@@ -28,9 +28,10 @@ export interface MobileImageBlock {
   cropPreset: CropPreset;
   fitMode: FitMode;
   colSpan: BlockSpan; // 'full' = 1 per row, 'half' = 2 side-by-side
-  widthPercent: number; // 20..100 % inside its slot
+  widthPercent: number; // 15..100 % inside its slot
+  leftPercent: number | null; // null = align ('left'|'center'|'right'), 0..85 = direct dragged horizontal %
   align: AlignMode;
-  marginTop: number; // 0..48 px extra top offset
+  marginTop: number; // 0..380 px vertical offset inside mobile screen
   borderRadius: number; // px
   padding: number; // px
   frameBg: string; // 'transparent' or hex
@@ -94,6 +95,7 @@ export function createDefaultBlock(params: {
     fitMode: 'contain',
     colSpan: 'full',
     widthPercent: 100,
+    leftPercent: null,
     align: 'center',
     marginTop: 0,
     borderRadius: 10,
@@ -544,7 +546,10 @@ export async function renderMobilePageToPng(
       const { blk, rotatedCanvas, sx, sy, sw, sh, slotX, slotW, cardW, imgAreaW, imgAreaH, cardH } =
         item;
       let cardX = slotX;
-      if (blk.align === 'center') {
+      if (blk.leftPercent !== null && blk.leftPercent !== undefined) {
+        const clampedLeft = Math.max(0, Math.min(100 - blk.widthPercent, blk.leftPercent));
+        cardX = slotX + Math.round((clampedLeft / 100) * slotW);
+      } else if (blk.align === 'center') {
         cardX = slotX + Math.round((slotW - cardW) / 2);
       } else if (blk.align === 'right') {
         cardX = slotX + (slotW - cardW);
@@ -658,8 +663,19 @@ export function generateMobilePageHtml(blocks: MobileImageBlock[], config: Mobil
       const safeSrc = blk.srcUrl.startsWith('data:') ? blk.sourceName : blk.srcUrl;
       const transform = `translate(-50%, -50%) rotate(${blk.rotation}deg) scaleX(${blk.flipH ? -1 : 1}) scaleY(${blk.flipV ? -1 : 1})`;
 
-      return `  <div style="${gridCol}display:flex;justify-content:${justify};margin-top:${blk.marginTop}px;">
-    <div style="width:${blk.widthPercent}%;padding:${blk.padding}px;background:${escapeHtml(blk.frameBg)};border-radius:${blk.borderRadius}px;box-shadow:${boxShadow};border:${border};overflow:hidden;">
+      const hasDirectLeft = blk.leftPercent !== null && blk.leftPercent !== undefined;
+      const clampedLeft = hasDirectLeft
+        ? Math.max(0, Math.min(100 - blk.widthPercent, blk.leftPercent as number))
+        : 0;
+      const containerPosStyle = hasDirectLeft
+        ? `justify-content:flex-start;`
+        : `justify-content:${justify};`;
+      const cardWidthAndOffset = hasDirectLeft
+        ? `width:${blk.widthPercent}%;margin-left:${clampedLeft.toFixed(1)}%;`
+        : `width:${blk.widthPercent}%;`;
+
+      return `  <div style="${gridCol}display:flex;${containerPosStyle}margin-top:${blk.marginTop}px;">
+    <div style="${cardWidthAndOffset}padding:${blk.padding}px;background:${escapeHtml(blk.frameBg)};border-radius:${blk.borderRadius}px;box-shadow:${boxShadow};border:${border};overflow:hidden;">
       <div style="position:relative;width:100%;aspect-ratio:${cropAspect};overflow:hidden;border-radius:${Math.max(0, blk.borderRadius - Math.round(blk.padding * 0.35))}px;">
         <div style="position:absolute;width:${((100 / Math.max(1, blk.crop.width)) * 100).toFixed(3)}%;height:${((100 / Math.max(1, blk.crop.height)) * 100).toFixed(3)}%;left:${(-(blk.crop.x / Math.max(1, blk.crop.width)) * 100).toFixed(3)}%;top:${(-(blk.crop.y / Math.max(1, blk.crop.height)) * 100).toFixed(3)}%;">
           <img src="${escapeHtml(safeSrc)}" alt="${escapeHtml(blk.sourceName)}" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:${((natW / rotW) * 100).toFixed(3)}%;height:${((natH / rotH) * 100).toFixed(3)}%;transform:${transform};object-fit:${blk.fitMode};filter:brightness(${blk.brightness}%) contrast(${blk.contrast}%) saturate(${blk.saturate}%);" />

@@ -22,16 +22,22 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Moon,
   Palette,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Replace,
   RotateCcw,
   RotateCw,
   Save,
+  Scissors,
   Search,
+  Send,
   SlidersHorizontal,
   Smartphone,
   Square,
+  Sun,
   Trash2,
 } from 'lucide-react';
 import { uploadImageToGitHub, type RepoImageItem } from '../lib/githubApi';
@@ -77,13 +83,18 @@ interface PageBuilderViewProps {
   branch: string;
   repoImages: RepoImageItem[];
   externalHistory: ExternalUploadRecord[];
+  sidebarHidden?: boolean;
+  onToggleSidebar?: () => void;
+  darkMode?: boolean;
+  onToggleDarkMode?: () => void;
   onSavedToGitHub: (folder: string) => void;
   onNavigateVault: () => void;
 }
 
 type StudioTab = 'crop' | 'size' | 'design';
 type DragHandle = 'move' | 'nw' | 'ne' | 'sw' | 'se' | null;
-type ActiveTargetZone = 'stage' | 'main';
+type StageTransformMode = 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'rotate';
+type EditingSource = 'draft' | 'stage' | 'main';
 
 const CROP_PRESETS: Array<{ id: CropPreset; label: string }> = [
   { id: 'original', label: 'Full' },
@@ -193,37 +204,41 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
   branch,
   repoImages,
   externalHistory,
+  sidebarHidden = false,
+  onToggleSidebar,
+  darkMode = false,
+  onToggleDarkMode,
   onSavedToGitHub,
   onNavigateVault,
 }) => {
   const localFileInputRef = useRef<HTMLInputElement | null>(null);
   const cropStageRef = useRef<HTMLDivElement | null>(null);
+  const mobile1ScreenRef = useRef<HTMLDivElement | null>(null);
   const localObjectUrlsRef = useRef<string[]>([]);
 
   const [localImages, setLocalImages] = useState<CatalogImageItem[]>([]);
   const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [folderFilter, setFolderFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [insertMode, setInsertMode] = useState<'add' | 'replace'>('add');
+  const [insertMode, setInsertMode] = useState<'crop' | 'replace'>('crop');
   const [showUrlInput, setShowUrlInput] = useState<boolean>(false);
   const [customUrlInput, setCustomUrlInput] = useState<string>('');
 
-  // Dual-Mobile State: Mobile 1 (Stage/Crop Workbench) + Mobile 2 (Main Output Mobile)
+  // Draft block (left workbench) -> send cropped part into Mobile 1 -> sync/transfer Mobile 1 to Mobile 2
+  const [draftBlock, setDraftBlock] = useState<MobileImageBlock | null>(null);
   const [stageBlocks, setStageBlocks] = useState<MobileImageBlock[]>([]);
   const [mainBlocks, setMainBlocks] = useState<MobileImageBlock[]>([]);
-  const [activeZone, setActiveZone] = useState<ActiveTargetZone>('stage');
+  const [editingSource, setEditingSource] = useState<EditingSource>('draft');
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const [selectedMainId, setSelectedMainId] = useState<string | null>(null);
 
   const [studioTab, setStudioTab] = useState<StudioTab>('crop');
   const [cleanPreviewMode, setCleanPreviewMode] = useState<boolean>(false);
-  const [compactPhones, setCompactPhones] = useState<boolean>(true);
-  const [insertPosition, setInsertPosition] = useState<'top' | 'bottom' | 'after-selected'>('bottom');
 
   const [pageConfig, setPageConfig] = useState<MobilePageConfig>({
     deviceWidth: 390,
     pageBg: '#ffffff',
-    pagePadding: 12,
+    pagePadding: 14,
     blockGap: 10,
     showHeaderBar: false,
     headerTitle: 'Mobile Page Preview',
@@ -241,12 +256,26 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
   const [isSavingToGitHub, setIsSavingToGitHub] = useState<boolean>(false);
   const [savedCdnNotice, setSavedCdnNotice] = useState<string | null>(null);
 
-  // Interactive crop drag state
+  // Interactive crop drag state (Left Workbench)
   const [dragState, setDragState] = useState<{
     handle: DragHandle;
     startX: number;
     startY: number;
     startCrop: CropRect;
+  } | null>(null);
+
+  // Interactive Mobile 1 direct transform state (move / resize corners / rotate handle)
+  const [stageTransform, setStageTransform] = useState<{
+    mode: StageTransformMode;
+    blockId: string;
+    startX: number;
+    startY: number;
+    startWidthPct: number;
+    startLeftPct: number;
+    startMarginTop: number;
+    slotWidthPx: number;
+    centerX: number;
+    centerY: number;
   } | null>(null);
 
   useEffect(() => {
@@ -332,18 +361,19 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     [mainBlocks, selectedMainId]
   );
 
-  const selectedBlock = useMemo(() => {
-    if (activeZone === 'main' && selectedMainBlock) return selectedMainBlock;
-    if (selectedStageBlock) return selectedStageBlock;
-    return selectedMainBlock;
-  }, [activeZone, selectedMainBlock, selectedStageBlock]);
+  const activeSource: EditingSource = useMemo(() => {
+    if (editingSource === 'stage' && selectedStageBlock) return 'stage';
+    if (editingSource === 'main' && selectedMainBlock) return 'main';
+    if (draftBlock) return 'draft';
+    if (selectedStageBlock) return 'stage';
+    return 'main';
+  }, [editingSource, draftBlock, selectedStageBlock, selectedMainBlock]);
 
-  const effectiveZone: ActiveTargetZone =
-    activeZone === 'main' && selectedMainBlock
-      ? 'main'
-      : selectedStageBlock
-        ? 'stage'
-        : 'main';
+  const selectedBlock = useMemo(() => {
+    if (activeSource === 'draft') return draftBlock;
+    if (activeSource === 'stage') return selectedStageBlock;
+    return selectedMainBlock;
+  }, [activeSource, draftBlock, selectedStageBlock, selectedMainBlock]);
 
   useEffect(() => {
     if (!selectedBlock) return;
@@ -379,7 +409,9 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
 
   const updateSelectedBlock = (updater: (blk: MobileImageBlock) => MobileImageBlock) => {
     if (!selectedBlock) return;
-    if (effectiveZone === 'main') {
+    if (activeSource === 'draft') {
+      setDraftBlock((prev) => (prev ? updater(prev) : prev));
+    } else if (activeSource === 'main') {
       setMainBlocks((prev) => prev.map((b) => (b.id === selectedBlock.id ? updater(b) : b)));
     } else {
       setStageBlocks((prev) => prev.map((b) => (b.id === selectedBlock.id ? updater(b) : b)));
@@ -387,21 +419,27 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
   };
 
   const updateBlockMeasuredSize = (
-    zone: ActiveTargetZone,
+    target: 'draft' | 'stage' | 'main',
     id: string,
     w: number,
     h: number
   ) => {
+    if (target === 'draft') {
+      setDraftBlock((prev) =>
+        prev && prev.id === id ? { ...prev, naturalWidth: w, naturalHeight: h } : prev
+      );
+      return;
+    }
     const apply = (prev: MobileImageBlock[]) =>
       prev.map((item) =>
         item.id === id ? { ...item, naturalWidth: w, naturalHeight: h } : item
       );
-    if (zone === 'main') setMainBlocks(apply);
+    if (target === 'main') setMainBlocks(apply);
     else setStageBlocks(apply);
   };
 
   const handleSelectCatalogImage = (item: CatalogImageItem) => {
-    const newBlk = createDefaultBlock({
+    const fresh = createDefaultBlock({
       sourceName: item.name,
       sourceFolder: item.folder,
       sourceProvider: item.provider,
@@ -411,19 +449,21 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
       naturalHeight: item.height,
     });
 
-    if (insertMode === 'replace' && selectedBlock) {
+    if (insertMode === 'replace' && selectedBlock && activeSource !== 'draft') {
       const merged: MobileImageBlock = {
-        ...newBlk,
+        ...fresh,
         id: selectedBlock.id,
         colSpan: selectedBlock.colSpan,
         widthPercent: selectedBlock.widthPercent,
+        leftPercent: selectedBlock.leftPercent,
         align: selectedBlock.align,
+        marginTop: selectedBlock.marginTop,
         borderRadius: selectedBlock.borderRadius,
         padding: selectedBlock.padding,
         frameBg: selectedBlock.frameBg,
         shadow: selectedBlock.shadow,
       };
-      if (effectiveZone === 'main') {
+      if (activeSource === 'main') {
         setMainBlocks((prev) => prev.map((b) => (b.id === selectedBlock.id ? merged : b)));
       } else {
         setStageBlocks((prev) => prev.map((b) => (b.id === selectedBlock.id ? merged : b)));
@@ -431,10 +471,37 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
       return;
     }
 
-    // Add newly picked image to Mobile 1 (Stage Workbench) and focus it
-    setStageBlocks((prev) => [...prev, newBlk]);
-    setSelectedStageId(newBlk.id);
-    setActiveZone('stage');
+    // Load selected image into Left Crop & Design Workbench so user can crop/design the exact part first
+    setDraftBlock(fresh);
+    setEditingSource('draft');
+  };
+
+  const handleSendCurrentPartToMobile1 = (placement: 'top' | 'bottom' = 'bottom') => {
+    if (!selectedBlock) return;
+    const partCopy: MobileImageBlock = {
+      ...selectedBlock,
+      crop: { ...selectedBlock.crop },
+      id: `stg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    };
+    setStageBlocks((prev) => (placement === 'top' ? [partCopy, ...prev] : [...prev, partCopy]));
+    setSelectedStageId(partCopy.id);
+    setEditingSource('stage');
+  };
+
+  const handleStartAnotherPartFromCurrent = () => {
+    if (!selectedBlock) return;
+    const freshDraft = createDefaultBlock({
+      sourceName: selectedBlock.sourceName,
+      sourceFolder: selectedBlock.sourceFolder,
+      sourceProvider: selectedBlock.sourceProvider,
+      srcUrl: selectedBlock.srcUrl,
+      fallbackUrl: selectedBlock.fallbackUrl,
+      naturalWidth: selectedBlock.naturalWidth,
+      naturalHeight: selectedBlock.naturalHeight,
+    });
+    setDraftBlock(freshDraft);
+    setEditingSource('draft');
+    setStudioTab('crop');
   };
 
   const handleAddLocalFiles = (files: FileList | File[]) => {
@@ -488,7 +555,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
 
   const pushStageBlockToMain = (
     sourceBlock: MobileImageBlock,
-    placement: 'top' | 'bottom' | 'after-selected' | 'replace-selected'
+    placement: 'top' | 'bottom' | 'replace-selected'
   ) => {
     const cloned: MobileImageBlock = {
       ...sourceBlock,
@@ -501,48 +568,40 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
         prev.map((b) => (b.id === selectedMainBlock.id ? { ...cloned, id: b.id } : b))
       );
       setSelectedMainId(selectedMainBlock.id);
-      setActiveZone('main');
+      setEditingSource('main');
       return;
     }
 
-    setMainBlocks((prev) => {
-      if (placement === 'top') {
-        return [cloned, ...prev];
-      }
-      if (placement === 'after-selected' && selectedMainBlock) {
-        const idx = prev.findIndex((b) => b.id === selectedMainBlock.id);
-        if (idx >= 0) {
-          const copy = [...prev];
-          copy.splice(idx + 1, 0, cloned);
-          return copy;
-        }
-      }
-      return [...prev, cloned];
-    });
+    setMainBlocks((prev) => (placement === 'top' ? [cloned, ...prev] : [...prev, cloned]));
     setSelectedMainId(cloned.id);
-    setActiveZone('main');
   };
 
-  const moveBlockInList = (zone: ActiveTargetZone, id: string, dir: -1 | 1 | 'top' | 'bottom') => {
+  const handleSyncAllMobile1ToMobile2 = () => {
+    if (stageBlocks.length === 0) return;
+    const clonedList = stageBlocks.map((b, idx) => ({
+      ...b,
+      crop: { ...b.crop },
+      id: `main-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    }));
+    setMainBlocks(clonedList);
+    setSelectedMainId(clonedList[0]?.id ?? null);
+  };
+
+  const moveBlockInList = (zone: 'stage' | 'main', id: string, dir: -1 | 1) => {
     const setter = zone === 'main' ? setMainBlocks : setStageBlocks;
     setter((prev) => {
       const idx = prev.findIndex((b) => b.id === id);
       if (idx < 0) return prev;
+      const target = Math.max(0, Math.min(prev.length - 1, idx + dir));
+      if (target === idx) return prev;
       const copy = [...prev];
       const [item] = copy.splice(idx, 1);
-      if (dir === 'top') {
-        copy.unshift(item);
-      } else if (dir === 'bottom') {
-        copy.push(item);
-      } else {
-        const target = Math.max(0, Math.min(copy.length, idx + dir));
-        copy.splice(target, 0, item);
-      }
+      copy.splice(target, 0, item);
       return copy;
     });
   };
 
-  const removeBlockFromList = (zone: ActiveTargetZone, id: string) => {
+  const removeBlockFromList = (zone: 'stage' | 'main', id: string) => {
     if (zone === 'main') {
       setMainBlocks((prev) => {
         const next = prev.filter((b) => b.id !== id);
@@ -562,7 +621,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     }
   };
 
-  // Interactive crop drag handlers (operates in rotated coordinate space)
+  // Interactive crop drag handlers in Left Workbench
   useEffect(() => {
     if (!dragState || !selectedBlock) return;
 
@@ -646,12 +705,144 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
   }, [
     dragState,
     selectedBlock?.id,
-    effectiveZone,
+    activeSource,
     selectedBlock?.cropPreset,
     selectedBlock?.rotation,
     selectedBlock?.naturalWidth,
     selectedBlock?.naturalHeight,
   ]);
+
+  const getInitialLeftPercent = (blk: MobileImageBlock): number => {
+    if (blk.leftPercent !== null && blk.leftPercent !== undefined) {
+      return Math.max(0, Math.min(100 - blk.widthPercent, blk.leftPercent));
+    }
+    if (blk.align === 'center') return Math.max(0, (100 - blk.widthPercent) / 2);
+    if (blk.align === 'right') return Math.max(0, 100 - blk.widthPercent);
+    return 0;
+  };
+
+  const startStageTransform = (
+    e: React.PointerEvent<HTMLElement>,
+    mode: StageTransformMode,
+    blk: MobileImageBlock
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setSelectedStageId(blk.id);
+    setEditingSource('stage');
+
+    const screenRect = mobile1ScreenRef.current?.getBoundingClientRect();
+    const innerW = screenRect
+      ? Math.max(140, screenRect.width - pageConfig.pagePadding * 2)
+      : 320;
+    const slotWidthPx =
+      blk.colSpan === 'half' ? Math.max(80, (innerW - pageConfig.blockGap) / 2) : innerW;
+
+    const cardEl = e.currentTarget.closest('[data-stage-card]') as HTMLElement | null;
+    const cardRect = cardEl?.getBoundingClientRect();
+    const centerX = cardRect ? cardRect.left + cardRect.width / 2 : e.clientX;
+    const centerY = cardRect ? cardRect.top + cardRect.height / 2 : e.clientY;
+
+    setStageTransform({
+      mode,
+      blockId: blk.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      startWidthPct: blk.widthPercent,
+      startLeftPct: getInitialLeftPercent(blk),
+      startMarginTop: blk.marginTop,
+      slotWidthPx,
+      centerX,
+      centerY,
+    });
+  };
+
+  // Direct Mobile 1 drag/resize/rotate pointer tracking
+  useEffect(() => {
+    if (!stageTransform) return;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const dxPx = e.clientX - stageTransform.startX;
+      const dyPx = e.clientY - stageTransform.startY;
+      const dxPct = (dxPx / Math.max(80, stageTransform.slotWidthPx)) * 100;
+
+      setStageBlocks((prev) =>
+        prev.map((blk) => {
+          if (blk.id !== stageTransform.blockId) return blk;
+
+          if (stageTransform.mode === 'move') {
+            const maxLeft = Math.max(0, 100 - blk.widthPercent);
+            const nextLeft = Math.max(
+              0,
+              Math.min(maxLeft, Number((stageTransform.startLeftPct + dxPct).toFixed(1)))
+            );
+            const nextTop = Math.max(
+              0,
+              Math.min(320, Math.round(stageTransform.startMarginTop + dyPx))
+            );
+            return {
+              ...blk,
+              leftPercent: nextLeft,
+              marginTop: nextTop,
+            };
+          }
+
+          if (stageTransform.mode === 'rotate') {
+            const rad = Math.atan2(
+              e.clientY - stageTransform.centerY,
+              e.clientX - stageTransform.centerX
+            );
+            let deg = normalizeRotation((rad * 180) / Math.PI + 90);
+            if (!e.shiftKey) {
+              for (const snap of [0, 90, -90, 180, -180]) {
+                if (Math.abs(deg - snap) <= 3) {
+                  deg = snap === -180 ? 180 : snap;
+                  break;
+                }
+              }
+            }
+            return { ...blk, rotation: deg };
+          }
+
+          if (stageTransform.mode === 'ne' || stageTransform.mode === 'se') {
+            const maxW = Math.max(15, 100 - stageTransform.startLeftPct);
+            const nextW = Math.round(
+              Math.max(15, Math.min(maxW, stageTransform.startWidthPct + dxPct))
+            );
+            return {
+              ...blk,
+              widthPercent: nextW,
+              leftPercent: Number(stageTransform.startLeftPct.toFixed(1)),
+            };
+          }
+
+          // 'nw' or 'sw': anchor right edge
+          const rightEdge = Math.min(
+            100,
+            stageTransform.startLeftPct + stageTransform.startWidthPct
+          );
+          const nextLeft = Math.max(
+            0,
+            Math.min(rightEdge - 15, Number((stageTransform.startLeftPct + dxPct).toFixed(1)))
+          );
+          const nextW = Math.round(Math.max(15, Math.min(100, rightEdge - nextLeft)));
+          return {
+            ...blk,
+            widthPercent: nextW,
+            leftPercent: Number(nextLeft.toFixed(1)),
+          };
+        })
+      );
+    };
+
+    const handlePointerUp = () => setStageTransform(null);
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [stageTransform]);
 
   const handleCheckOutputSize = async (): Promise<RenderedImageOutput | null> => {
     if (!selectedBlock) return null;
@@ -755,364 +946,317 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     : null;
 
   return (
-    <div className="space-y-3">
-      {/* Compact Top Studio Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <h2 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-            Dual-Mobile Page Studio
-          </h2>
-          <span className="text-slate-300 dark:text-slate-700">·</span>
-          <span className="text-xs text-slate-500 dark:text-slate-400">
-            Mobile 1: Crop &amp; Fit · Mobile 2: Final Output
-          </span>
-        </div>
+    <div className="grid h-full grid-cols-1 gap-2.5 xl:grid-cols-12">
+      {/* LEFT PANE (5/12): IMAGE PICKER + PART CROP & DESIGN WORKBENCH */}
+      <div className="flex min-h-0 flex-col gap-2.5 xl:col-span-5">
+        {/* 1. Compact Image Selector */}
+        <section className="shrink-0 rounded-xl border border-slate-200 bg-white p-2.5 space-y-2 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5">
+              {onToggleSidebar && (
+                <button
+                  type="button"
+                  onClick={onToggleSidebar}
+                  title={sidebarHidden ? 'Show sidebar' : 'Expand full workspace'}
+                  className="hidden rounded border border-slate-200 p-1 text-slate-600 hover:bg-slate-100 lg:inline-flex dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  {sidebarHidden ? (
+                    <PanelLeftOpen className="h-3.5 w-3.5" />
+                  ) : (
+                    <PanelLeftClose className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              )}
+              {onToggleDarkMode && (
+                <button
+                  type="button"
+                  onClick={onToggleDarkMode}
+                  title={darkMode ? 'Light theme' : 'Dark theme'}
+                  className="hidden rounded border border-slate-200 p-1 text-slate-600 hover:bg-slate-100 lg:inline-flex dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                </button>
+              )}
+              <FolderOpen className="h-3.5 w-3.5 text-slate-500" />
+              <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Images
+              </span>
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                ({filteredCatalog.length})
+              </span>
+            </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* Compact vs Full Phone Display Toggle */}
-          <div className="inline-flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
-            <button
-              type="button"
-              onClick={() => setCompactPhones(true)}
-              className={`rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
-                compactPhones
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              Fit Screen
-            </button>
-            <button
-              type="button"
-              onClick={() => setCompactPhones(false)}
-              className={`rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
-                !compactPhones
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              1:1 Size
-            </button>
+            <div className="flex flex-wrap items-center gap-1">
+              <div className="inline-flex rounded-md bg-slate-100 p-0.5 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setInsertMode('crop')}
+                  className={`rounded px-2 py-0.5 text-[10px] font-medium whitespace-nowrap ${
+                    insertMode === 'crop'
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  + New Part
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInsertMode('replace')}
+                  disabled={!selectedBlock || activeSource === 'draft'}
+                  className={`rounded px-2 py-0.5 text-[10px] font-medium whitespace-nowrap disabled:opacity-45 ${
+                    insertMode === 'replace'
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Replace
+                </button>
+              </div>
+
+              <input
+                ref={localFileInputRef}
+                type="file"
+                multiple
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) {
+                    handleAddLocalFiles(e.target.files);
+                    e.target.value = '';
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => localFileInputRef.current?.click()}
+                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <ImagePlus className="h-3 w-3" />
+                File
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowUrlInput((p) => !p)}
+                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <Link2 className="h-3 w-3" />
+                URL
+              </button>
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setCleanPreviewMode((p) => !p)}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              cleanPreviewMode
-                ? 'border-blue-600 bg-blue-600 text-white'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
-            }`}
-          >
-            <Eye className="h-3.5 w-3.5" />
-            {cleanPreviewMode ? 'Edit Mode' : 'Clean Check'}
-          </button>
+          {showUrlInput && (
+            <form onSubmit={handleAddCustomUrl} className="flex items-center gap-1.5">
+              <input
+                type="url"
+                value={customUrlInput}
+                onChange={(e) => setCustomUrlInput(e.target.value)}
+                placeholder="https://cdn.jsdelivr.net/gh/..."
+                className="flex-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+              <button
+                type="submit"
+                className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700"
+              >
+                Add
+              </button>
+            </form>
+          )}
 
-          <button
-            type="button"
-            onClick={() => void handleDownloadMobilePagePng()}
-            disabled={mainBlocks.length === 0 || isExportingPage}
-            className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-45 whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
-          >
-            {isExportingPage ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Download className="h-3.5 w-3.5" />
-            )}
-            Main PNG
-          </button>
+          {/* Tight 3-control Dropdown Bar */}
+          <div className="grid grid-cols-3 gap-1.5">
+            <select
+              aria-label="Source dropdown"
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
+              className="w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-800 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            >
+              <option value="all">All ({sourceOptions.all})</option>
+              <option value="github">GitHub ({sourceOptions.github})</option>
+              <option value="imgbb">ImgBB ({sourceOptions.imgbb})</option>
+              <option value="imagekit">ImageKit ({sourceOptions.imagekit})</option>
+              <option value="cloudinary">Cloudinary ({sourceOptions.cloudinary})</option>
+              <option value="local">Local ({sourceOptions.local})</option>
+            </select>
 
-          <button
-            type="button"
-            onClick={() => void handleCopyMobileHtml()}
-            disabled={mainBlocks.length === 0}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-45 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
-          >
-            {copiedHtml ? (
-              <Check className="h-3.5 w-3.5 text-emerald-600" />
-            ) : (
-              <Code2 className="h-3.5 w-3.5" />
-            )}
-            {copiedHtml ? 'Copied' : 'HTML'}
-          </button>
-        </div>
-      </div>
+            <select
+              aria-label="Folder dropdown"
+              value={folderFilter}
+              onChange={(e) => setFolderFilter(e.target.value)}
+              className="w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] font-medium text-slate-800 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            >
+              <option value="all">All Folders</option>
+              {folderOptions.map(([folderName, count]) => (
+                <option key={folderName} value={folderName}>
+                  {folderName} ({count})
+                </option>
+              ))}
+            </select>
 
-      {/* Responsive 3-Pane Workspace: Left (5/12) Images + Crop/Rotate/Size/Design | Right (7/12) 2 Mobile Boxes Side-by-Side */}
-      <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-12">
-        {/* LEFT PANE: ALL IMAGES + SEPARATE CROP / ROTATE / DESIGN WORKBENCH */}
-        <div className="space-y-3 xl:col-span-5">
-          {/* 1. Compact Image Selector with Dropdowns */}
-          <section className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <FolderOpen className="h-3.5 w-3.5 text-slate-500" />
-                <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  All Images
-                </span>
-                <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                  ({filteredCatalog.length})
-                </span>
-              </div>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                aria-label="Search images"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search..."
+                className="w-full rounded-md border border-slate-200 bg-slate-50 py-1 pr-2 pl-6 text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </div>
+          </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                <div className="inline-flex rounded-md bg-slate-100 p-0.5 dark:bg-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setInsertMode('add')}
-                    className={`rounded px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${
-                      insertMode === 'add'
-                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    + Stage
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setInsertMode('replace')}
-                    disabled={!selectedBlock}
-                    className={`rounded px-2 py-0.5 text-[11px] font-medium whitespace-nowrap disabled:opacity-45 ${
-                      insertMode === 'replace'
-                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Replace
-                  </button>
-                </div>
-
-                <input
-                  ref={localFileInputRef}
-                  type="file"
-                  multiple
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    if (e.target.files?.length) {
-                      handleAddLocalFiles(e.target.files);
-                      e.target.value = '';
-                    }
-                  }}
-                />
+          {filteredCatalog.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+              <span>
+                {catalogImages.length === 0
+                  ? 'Unlock GitHub or pick a Device Photo.'
+                  : 'No images match this filter.'}
+              </span>
+              {!isUnlocked && (
                 <button
                   type="button"
-                  onClick={() => localFileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  onClick={onNavigateVault}
+                  className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white dark:bg-blue-600"
                 >
-                  <ImagePlus className="h-3 w-3" />
-                  File
+                  Connect GitHub
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setShowUrlInput((p) => !p)}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                >
-                  <Link2 className="h-3 w-3" />
-                  URL
-                </button>
-              </div>
+              )}
             </div>
-
-            {showUrlInput && (
-              <form onSubmit={handleAddCustomUrl} className="flex items-center gap-1.5">
-                <input
-                  type="url"
-                  value={customUrlInput}
-                  onChange={(e) => setCustomUrlInput(e.target.value)}
-                  placeholder="https://cdn.jsdelivr.net/gh/..."
-                  className="flex-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                />
-                <button
-                  type="submit"
-                  className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700"
-                >
-                  Add
-                </button>
-              </form>
-            )}
-
-            {/* Tight 3-control Dropdown Bar */}
-            <div className="grid grid-cols-3 gap-1.5">
-              <select
-                aria-label="Source dropdown"
-                value={sourceFilter}
-                onChange={(e) => setSourceFilter(e.target.value)}
-                className="w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-800 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              >
-                <option value="all">All ({sourceOptions.all})</option>
-                <option value="github">GitHub ({sourceOptions.github})</option>
-                <option value="imgbb">ImgBB ({sourceOptions.imgbb})</option>
-                <option value="imagekit">ImageKit ({sourceOptions.imagekit})</option>
-                <option value="cloudinary">Cloudinary ({sourceOptions.cloudinary})</option>
-                <option value="local">Local ({sourceOptions.local})</option>
-              </select>
-
-              <select
-                aria-label="Folder dropdown"
-                value={folderFilter}
-                onChange={(e) => setFolderFilter(e.target.value)}
-                className="w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-[11px] font-medium text-slate-800 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              >
-                <option value="all">All Folders</option>
-                {folderOptions.map(([folderName, count]) => (
-                  <option key={folderName} value={folderName}>
-                    {folderName} ({count})
-                  </option>
-                ))}
-              </select>
-
-              <div className="relative">
-                <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  aria-label="Search images"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search..."
-                  className="w-full rounded-md border border-slate-200 bg-slate-50 py-1.5 pr-2 pl-6 text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                />
-              </div>
-            </div>
-
-            {filteredCatalog.length === 0 ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
-                <span>
-                  {catalogImages.length === 0
-                    ? 'Unlock GitHub or pick a Device Photo.'
-                    : 'No images match this filter.'}
-                </span>
-                {!isUnlocked && (
+          ) : (
+            <div className="grid max-h-28 grid-cols-5 gap-1.5 overflow-y-auto pr-0.5">
+              {filteredCatalog.map((item) => {
+                const isDrafting =
+                  activeSource === 'draft' && draftBlock?.srcUrl === item.srcUrl;
+                const inMain = mainBlocks.some((b) => b.srcUrl === item.srcUrl);
+                const inStage = stageBlocks.some((b) => b.srcUrl === item.srcUrl);
+                return (
                   <button
+                    key={item.id}
                     type="button"
-                    onClick={onNavigateVault}
-                    className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white dark:bg-blue-600"
-                  >
-                    Connect GitHub
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="grid max-h-36 grid-cols-4 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-5">
-                {filteredCatalog.map((item) => {
-                  const inMain = mainBlocks.some((b) => b.srcUrl === item.srcUrl);
-                  const inStage = stageBlocks.some((b) => b.srcUrl === item.srcUrl);
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => handleSelectCatalogImage(item)}
-                      title={`${item.folder}/${item.name}`}
-                      className={`group relative flex flex-col overflow-hidden rounded-md border text-left transition-colors ${
-                        inMain
+                    onClick={() => handleSelectCatalogImage(item)}
+                    title={`${item.folder}/${item.name}`}
+                    className={`group relative flex flex-col overflow-hidden rounded-md border text-left transition-colors ${
+                      isDrafting
+                        ? 'border-blue-600 ring-1 ring-blue-600'
+                        : inMain
                           ? 'border-emerald-500 bg-emerald-50/30 dark:border-emerald-500'
                           : inStage
-                            ? 'border-blue-600 bg-blue-50/30 dark:border-blue-500'
+                            ? 'border-blue-500 bg-blue-50/30 dark:border-blue-500'
                             : 'border-slate-200 bg-white hover:border-slate-400 dark:border-slate-800 dark:bg-slate-950'
-                      }`}
-                    >
-                      <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100 dark:bg-slate-900">
-                        <img
-                          src={item.srcUrl}
-                          alt={item.name}
-                          referrerPolicy="no-referrer"
-                          loading="lazy"
-                          onError={(e) => {
-                            if (item.fallbackUrl && e.currentTarget.src !== item.fallbackUrl) {
-                              e.currentTarget.src = item.fallbackUrl;
-                            }
-                          }}
-                          className="h-full w-full object-cover transition-transform duration-150 group-hover:scale-105"
-                        />
-                        <span className="absolute right-0.5 bottom-0.5 flex h-4 w-4 items-center justify-center rounded bg-slate-900/80 text-white opacity-0 group-hover:opacity-100">
-                          <Plus className="h-2.5 w-2.5" />
-                        </span>
-                      </div>
-                      <div className="truncate px-1 py-0.5 font-mono text-[10px] text-slate-700 dark:text-slate-300">
-                        {item.name}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+                    }`}
+                  >
+                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100 dark:bg-slate-900">
+                      <img
+                        src={item.srcUrl}
+                        alt={item.name}
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        onError={(e) => {
+                          if (item.fallbackUrl && e.currentTarget.src !== item.fallbackUrl) {
+                            e.currentTarget.src = item.fallbackUrl;
+                          }
+                        }}
+                        className="h-full w-full object-cover transition-transform duration-150 group-hover:scale-105"
+                      />
+                      <span className="absolute right-0.5 bottom-0.5 flex h-4 w-4 items-center justify-center rounded bg-slate-900/80 text-white opacity-0 group-hover:opacity-100">
+                        <Plus className="h-2.5 w-2.5" />
+                      </span>
+                    </div>
+                    <div className="truncate px-1 py-0.5 font-mono text-[9px] text-slate-700 dark:text-slate-300">
+                      {item.name}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
-          {/* 2. Separate Crop, Rotate, Size & Design Workbench */}
-          <section className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
-            {!selectedBlock ? (
-              <div className="py-8 text-center space-y-1.5">
-                <Crop className="mx-auto h-6 w-6 text-slate-400" />
-                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  Click any image above to load it into Mobile 1
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Crop, rotate, resize without cutting edges, style, and place into Main Output Mobile.
-                </p>
+        {/* 2. Crop, Rotate, Size & Design Workbench */}
+        <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+          {!selectedBlock ? (
+            <div className="flex flex-1 flex-col items-center justify-center py-8 text-center space-y-2">
+              <Scissors className="h-6 w-6 text-slate-400" />
+              <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Step 1: Upar kisi bhi image par click karein
               </div>
-            ) : (
-              <div className="space-y-3">
-                {/* Active Block Header + Mode Switch */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5 dark:border-slate-800">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                          effectiveZone === 'main'
+              <p className="max-w-xs text-[11px] text-slate-500 dark:text-slate-400">
+                Yahan us image ka jo part chahiye usko crop / rotate / design karke seedha{' '}
+                <strong className="text-slate-700 dark:text-slate-200">Mobile 1</strong> me bhejein,
+                arrange karein aur <strong className="text-slate-700 dark:text-slate-200">Mobile 2</strong> me transfer karein.
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Active Block Header + Workbench Tabs */}
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 dark:border-slate-800">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                        activeSource === 'draft'
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                          : activeSource === 'main'
                             ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
                             : 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
-                        }`}
-                      >
-                        {effectiveZone === 'main' ? 'Main Output' : 'Mobile 1 Stage'}
-                      </span>
-                      <span className="truncate font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
-                        {selectedBlock.sourceName}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
-                      <span>
-                        Out: {selectedDims?.exportW}×{selectedDims?.exportH}px
-                      </span>
-                      <span>·</span>
-                      <span>Rot: {selectedBlock.rotation}°</span>
-                      <span>·</span>
-                      <span>W: {selectedBlock.widthPercent}%</span>
-                    </div>
+                      }`}
+                    >
+                      {activeSource === 'draft'
+                        ? 'Draft Part'
+                        : activeSource === 'main'
+                          ? 'Mobile 2'
+                          : 'Mobile 1'}
+                    </span>
+                    <span className="truncate font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {selectedBlock.sourceName}
+                    </span>
                   </div>
-
-                  <div className="inline-flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
-                    {(
-                      [
-                        { id: 'crop', label: 'Crop & Rotate', icon: Crop },
-                        { id: 'size', label: 'Size & Fit', icon: Minimize2 },
-                        { id: 'design', label: 'Design', icon: Palette },
-                      ] as const
-                    ).map((tab) => {
-                      const Icon = tab.icon;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setStudioTab(tab.id)}
-                          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${
-                            studioTab === tab.id
-                              ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
-                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
-                          }`}
-                        >
-                          <Icon className="h-3 w-3" />
-                          {tab.label}
-                        </button>
-                      );
-                    })}
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
+                    <span>
+                      Out: {selectedDims?.exportW}×{selectedDims?.exportH}px
+                    </span>
+                    <span>·</span>
+                    <span>Rot: {selectedBlock.rotation}°</span>
+                    <span>·</span>
+                    <span>W: {selectedBlock.widthPercent}%</span>
                   </div>
                 </div>
 
-                {/* TAB 1: CROP & ROTATION */}
+                <div className="inline-flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+                  {(
+                    [
+                      { id: 'crop', label: 'Crop', icon: Crop },
+                      { id: 'size', label: 'Size & Fit', icon: Minimize2 },
+                      { id: 'design', label: 'Design', icon: Palette },
+                    ] as const
+                  ).map((tab) => {
+                    const Icon = tab.icon;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setStudioTab(tab.id)}
+                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${
+                          studioTab === tab.id
+                            ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                            : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                        }`}
+                      >
+                        <Icon className="h-3 w-3" />
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Scrollable Workbench Body */}
+              <div className="flex-1 overflow-y-auto py-2.5 space-y-2.5 pr-0.5">
+                {/* TAB 1: CROP & ROTATE */}
                 {studioTab === 'crop' && (
-                  <div className="space-y-2.5">
-                    {/* Aspect Ratios */}
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
                       <div className="flex flex-wrap items-center gap-1">
                         {CROP_PRESETS.map((preset) => (
                           <button
@@ -1131,7 +1275,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                                 crop: nextCrop,
                               }));
                             }}
-                            className={`rounded px-2 py-1 font-mono text-[11px] font-medium transition-colors ${
+                            className={`rounded px-2 py-0.5 font-mono text-[11px] font-medium transition-colors ${
                               selectedBlock.cropPreset === preset.id
                                 ? 'bg-slate-900 text-white dark:bg-blue-600'
                                 : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
@@ -1154,7 +1298,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                             crop: { ...DEFAULT_CROP },
                           }))
                         }
-                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
                       >
                         <RotateCcw className="h-3 w-3" />
                         Reset
@@ -1173,7 +1317,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                             }))
                           }
                           title="Rotate 90° Left"
-                          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                         >
                           <RotateCcw className="h-3 w-3" />
                           -90°
@@ -1187,7 +1331,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                             }))
                           }
                           title="Rotate 90° Right"
-                          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                         >
                           <RotateCw className="h-3 w-3" />
                           +90°
@@ -1198,7 +1342,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                             updateSelectedBlock((blk) => ({ ...blk, flipH: !blk.flipH }))
                           }
                           title="Flip Horizontal"
-                          className={`rounded border px-1.5 py-1 text-[11px] ${
+                          className={`rounded border px-1.5 py-0.5 text-[11px] ${
                             selectedBlock.flipH
                               ? 'border-blue-600 bg-blue-600 text-white'
                               : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
@@ -1212,7 +1356,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                             updateSelectedBlock((blk) => ({ ...blk, flipV: !blk.flipV }))
                           }
                           title="Flip Vertical"
-                          className={`rounded border px-1.5 py-1 text-[11px] ${
+                          className={`rounded border px-1.5 py-0.5 text-[11px] ${
                             selectedBlock.flipV
                               ? 'border-blue-600 bg-blue-600 text-white'
                               : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
@@ -1222,7 +1366,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                         </button>
                       </div>
 
-                      <div className="flex flex-1 items-center gap-2 min-w-[140px]">
+                      <div className="flex flex-1 items-center gap-2 min-w-[130px]">
                         <span className="text-[10px] font-medium text-slate-500">Angle</span>
                         <input
                           type="range"
@@ -1235,14 +1379,14 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                           }}
                           className="h-1.5 flex-1 accent-blue-600"
                         />
-                        <span className="w-9 text-right font-mono text-[11px] tabular-nums text-slate-800 dark:text-slate-200">
+                        <span className="w-8 text-right font-mono text-[11px] tabular-nums text-slate-800 dark:text-slate-200">
                           {selectedBlock.rotation}°
                         </span>
                       </div>
                     </div>
 
-                    {/* Compact Visual Drag Crop Stage (respects Rotation & Flip!) */}
-                    <div className="flex justify-center rounded-lg border border-slate-200 bg-slate-950 p-2.5 dark:border-slate-800">
+                    {/* Visual Drag Crop Stage */}
+                    <div className="flex justify-center rounded-lg border border-slate-200 bg-slate-950 p-2 dark:border-slate-800">
                       <div
                         ref={cropStageRef}
                         style={{
@@ -1252,12 +1396,23 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                         }}
                         className="relative h-48 max-w-full select-none overflow-hidden"
                       >
-                        {/* Dimmed Background Rotated Image */}
                         <img
                           src={selectedBlock.srcUrl}
                           alt={selectedBlock.sourceName}
                           referrerPolicy="no-referrer"
                           draggable={false}
+                          onLoad={(e) => {
+                            const w = e.currentTarget.naturalWidth;
+                            const h = e.currentTarget.naturalHeight;
+                            if (
+                              w > 0 &&
+                              h > 0 &&
+                              (selectedBlock.naturalWidth !== w ||
+                                selectedBlock.naturalHeight !== h)
+                            ) {
+                              updateBlockMeasuredSize(activeSource, selectedBlock.id, w, h);
+                            }
+                          }}
                           style={{
                             position: 'absolute',
                             left: '50%',
@@ -1270,7 +1425,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                           className="opacity-35 pointer-events-none"
                         />
 
-                        {/* Active Crop Region Window */}
+                        {/* Active Crop Region */}
                         <div
                           onPointerDown={(e) => {
                             e.preventDefault();
@@ -1287,7 +1442,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                             width: `${selectedBlock.crop.width}%`,
                             height: `${selectedBlock.crop.height}%`,
                           }}
-                          className="absolute cursor-move border-2 border-white shadow-[0_0_0_9999px_rgba(2,6,23,0.55)]"
+                          className="absolute cursor-move border-2 border-white shadow-[0_0_0_9999px_rgba(2,6,23,0.58)]"
                         >
                           <div className="relative h-full w-full overflow-hidden">
                             <div
@@ -1352,7 +1507,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                     </div>
 
                     {/* Fine Crop Sliders */}
-                    <div className="grid grid-cols-4 gap-2 text-[11px]">
+                    <div className="grid grid-cols-4 gap-2 text-[10px]">
                       <div>
                         <span className="text-slate-500">X</span>
                         <input
@@ -1421,10 +1576,9 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                   </div>
                 )}
 
-                {/* TAB 2: SIZE, NO-CROP SHRINK & FIT PLACEMENT */}
+                {/* TAB 2: SIZE & FIT */}
                 {studioTab === 'size' && (
                   <div className="space-y-3">
-                    {/* Keep Full Image vs Fill */}
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950">
                       <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">
                         Fit Mode
@@ -1464,7 +1618,6 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Display Width % & Row Slot (Full vs Side-by-Side) */}
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div className="space-y-1.5">
                         <div className="flex justify-between text-[11px]">
@@ -1477,12 +1630,19 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                         </div>
                         <input
                           type="range"
-                          min={20}
+                          min={15}
                           max={100}
                           value={selectedBlock.widthPercent}
                           onChange={(e) => {
                             const val = Number(e.target.value);
-                            updateSelectedBlock((blk) => ({ ...blk, widthPercent: val }));
+                            updateSelectedBlock((blk) => ({
+                              ...blk,
+                              widthPercent: val,
+                              leftPercent:
+                                blk.leftPercent !== null
+                                  ? Math.min(blk.leftPercent, 100 - val)
+                                  : null,
+                            }));
                           }}
                           className="h-1.5 w-full accent-blue-600"
                         />
@@ -1492,7 +1652,14 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                               key={p.value}
                               type="button"
                               onClick={() =>
-                                updateSelectedBlock((blk) => ({ ...blk, widthPercent: p.value }))
+                                updateSelectedBlock((blk) => ({
+                                  ...blk,
+                                  widthPercent: p.value,
+                                  leftPercent:
+                                    blk.leftPercent !== null
+                                      ? Math.min(blk.leftPercent, 100 - p.value)
+                                      : null,
+                                }))
                               }
                               className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
                                 selectedBlock.widthPercent === p.value
@@ -1551,9 +1718,14 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                                 key={item.id}
                                 type="button"
                                 onClick={() =>
-                                  updateSelectedBlock((blk) => ({ ...blk, align: item.id }))
+                                  updateSelectedBlock((blk) => ({
+                                    ...blk,
+                                    align: item.id,
+                                    leftPercent: null,
+                                  }))
                                 }
                                 className={`flex flex-1 items-center justify-center rounded py-1 ${
+                                  selectedBlock.leftPercent === null &&
                                   selectedBlock.align === item.id
                                     ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
                                     : 'text-slate-500'
@@ -1567,17 +1739,16 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Top Margin + Export Shrink */}
                     <div className="grid grid-cols-1 gap-3 border-t border-slate-200 pt-2.5 sm:grid-cols-2 dark:border-slate-800">
                       <div>
                         <div className="flex justify-between text-[11px]">
-                          <span className="text-slate-600 dark:text-slate-400">Top Spacing (Upar Gap)</span>
+                          <span className="text-slate-600 dark:text-slate-400">Top Spacing</span>
                           <span className="font-mono tabular-nums">{selectedBlock.marginTop}px</span>
                         </div>
                         <input
                           type="range"
                           min={0}
-                          max={48}
+                          max={240}
                           value={selectedBlock.marginTop}
                           onChange={(e) => {
                             const val = Number(e.target.value);
@@ -1845,15 +2016,15 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                   </div>
                 )}
 
-                {/* Check Output Size & Export Row */}
-                <div className="space-y-2 border-t border-slate-200 pt-2.5 dark:border-slate-800">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* Check Size / Download / GitHub Save */}
+                <div className="space-y-2 border-t border-slate-200 pt-2 dark:border-slate-800">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => void handleCheckOutputSize()}
                         disabled={isCheckingOutput}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                       >
                         {isCheckingOutput ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -1862,25 +2033,23 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                         )}
                         Check Size
                       </button>
-
                       <button
                         type="button"
                         onClick={() => void handleDownloadEditedImage()}
                         disabled={isCheckingOutput}
-                        className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-blue-700"
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                       >
                         <Download className="h-3 w-3" />
                         Download
                       </button>
-
                       {isUnlocked && owner && repo && (
                         <button
                           type="button"
                           onClick={() => setShowSaveGitHub((p) => !p)}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
                         >
                           <Save className="h-3 w-3" />
-                          Save GitHub
+                          GitHub
                         </button>
                       )}
                     </div>
@@ -1946,24 +2115,139 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                   )}
                 </div>
               </div>
-            )}
-          </section>
-        </div>
 
-        {/* RIGHT PANE (xl:col-span-7): DUAL MOBILE BOXES SIDE-BY-SIDE */}
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:col-span-7">
-          {/* MOBILE 1: STAGE / CROP WORKBENCH -> SEND UP/DOWN/SLOT TO MAIN */}
-          <section className="flex flex-col rounded-xl border border-slate-200 bg-white p-3 space-y-2.5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <Smartphone className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Mobile 1 · Stage
-                </span>
-                <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                  ({stageBlocks.length})
-                </span>
+              {/* Sticky Primary Send-Part Footer */}
+              <div className="flex shrink-0 items-center justify-between gap-1.5 border-t border-slate-200 pt-2 dark:border-slate-800">
+                {activeSource === 'draft' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleSendCurrentPartToMobile1('bottom')}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      Send Part to Mobile 1
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSendCurrentPartToMobile1('top')}
+                      title="Send part to top of Mobile 1"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                      Top M1
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleStartAnotherPartFromCurrent}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-blue-600 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:bg-blue-950/50 dark:text-blue-300"
+                    >
+                      <Scissors className="h-3.5 w-3.5" />
+                      Crop Another Part From Image
+                    </button>
+                    {activeSource === 'stage' && (
+                      <button
+                        type="button"
+                        onClick={handleSyncAllMobile1ToMobile2}
+                        disabled={stageBlocks.length === 0}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
+                      >
+                        <ArrowRight className="h-3.5 w-3.5" />
+                        Transfer to Mobile 2
+                      </button>
+                    )}
+                  </>
+                )}
               </div>
+            </>
+          )}
+        </section>
+      </div>
+
+      {/* RIGHT PANE (7/12): IDENTICAL FULL-HEIGHT DUAL MOBILE SCREENS */}
+      <div className="grid min-h-0 grid-cols-1 gap-2.5 md:grid-cols-2 xl:col-span-7">
+        {/* MOBILE 1: STAGE, ARRANGE (UP/DOWN/SMALL/BIG) & DIRECT HANDLES */}
+        <section className="flex min-h-0 flex-col rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
+          {/* Single Compact Aligned Header Bar (40px) */}
+          <div className="mb-2 flex min-h-[38px] shrink-0 flex-wrap items-center justify-between gap-1 border-b border-slate-100 pb-2 dark:border-slate-800">
+            <div className="flex items-center gap-1.5">
+              <Smartphone className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+              <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Mobile 1
+              </span>
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                ({stageBlocks.length})
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1">
+              {selectedStageBlock && (
+                <>
+                  <button
+                    type="button"
+                    title="Move Selected Up"
+                    onClick={() => moveBlockInList('stage', selectedStageBlock.id, -1)}
+                    className="rounded border border-slate-200 bg-slate-50 p-1 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <ArrowUp className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Move Selected Down"
+                    onClick={() => moveBlockInList('stage', selectedStageBlock.id, 1)}
+                    className="rounded border border-slate-200 bg-slate-50 p-1 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <ArrowDown className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Toggle 1-Col / 2-Col Width"
+                    onClick={() =>
+                      setStageBlocks((prev) =>
+                        prev.map((b) =>
+                          b.id === selectedStageBlock.id
+                            ? { ...b, colSpan: b.colSpan === 'full' ? 'half' : 'full' }
+                            : b
+                        )
+                      )
+                    }
+                    className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    {selectedStageBlock.colSpan === 'full' ? '1-Col' : '2-Col'}
+                  </button>
+                  <button
+                    type="button"
+                    title="Rotate +90°"
+                    onClick={() =>
+                      setStageBlocks((prev) =>
+                        prev.map((b) =>
+                          b.id === selectedStageBlock.id
+                            ? { ...b, rotation: normalizeRotation(b.rotation + 90) }
+                            : b
+                        )
+                      )
+                    }
+                    className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    90°
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                disabled={stageBlocks.length === 0}
+                onClick={handleSyncAllMobile1ToMobile2}
+                title="Transfer full Mobile 1 layout to Mobile 2"
+                className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-40 whitespace-nowrap"
+              >
+                <ArrowRight className="h-3 w-3" />
+                Transfer → M2
+              </button>
+
               {stageBlocks.length > 0 && (
                 <button
                   type="button"
@@ -1971,120 +2255,115 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                     setStageBlocks([]);
                     setSelectedStageId(null);
                   }}
-                  className="text-[11px] text-slate-500 hover:text-red-600"
+                  title="Clear Mobile 1"
+                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
                 >
-                  Clear
+                  <Trash2 className="h-3.5 w-3.5" />
                 </button>
               )}
             </div>
+          </div>
 
-            {/* Transfer Bar: Fit Stage Image into Main Mobile (Top / Bottom / After / Replace) */}
-            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1.5 dark:border-slate-800 dark:bg-slate-950">
-              <button
-                type="button"
-                disabled={!selectedStageBlock}
-                onClick={() =>
-                  selectedStageBlock && pushStageBlockToMain(selectedStageBlock, 'top')
-                }
-                className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-slate-900 px-2 py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap dark:bg-blue-600"
-              >
-                <ArrowUp className="h-3 w-3" />
-                Fit Top
-              </button>
-              <button
-                type="button"
-                disabled={!selectedStageBlock}
-                onClick={() =>
-                  selectedStageBlock && pushStageBlockToMain(selectedStageBlock, 'bottom')
-                }
-                className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:opacity-40 whitespace-nowrap"
-              >
-                <ArrowDown className="h-3 w-3" />
-                Fit Bottom
-              </button>
-              <button
-                type="button"
-                disabled={!selectedStageBlock || !selectedMainBlock}
-                onClick={() =>
-                  selectedStageBlock &&
-                  pushStageBlockToMain(selectedStageBlock, 'replace-selected')
-                }
-                title="Replace selected image in Main Output"
-                className="inline-flex items-center justify-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-              >
-                <Replace className="h-3 w-3" />
-                Swap
-              </button>
-            </div>
+          {/* Identical Full-Height Mobile 1 Shell */}
+          <div className="flex min-h-0 flex-1 items-stretch justify-center overflow-hidden">
+            <div
+              style={{ maxWidth: `${pageConfig.deviceWidth}px` }}
+              className="flex h-full min-h-[520px] w-full flex-col overflow-hidden rounded-[30px] border-[6px] border-slate-900 bg-slate-900 shadow-lg dark:border-slate-700"
+            >
+              {/* Identical Status Bar */}
+              <div className="flex h-7 shrink-0 items-center justify-between bg-slate-900 px-5 text-[10px] font-medium text-slate-200">
+                <span className="font-mono">Mobile 1</span>
+                <div className="h-2.5 w-16 rounded-full bg-slate-950" />
+                <span className="font-mono tabular-nums">{pageConfig.deviceWidth}w</span>
+              </div>
 
-            {/* Mobile 1 Phone Frame */}
-            <div className="flex flex-1 justify-center overflow-x-auto">
+              {/* Identical Screen Grid */}
               <div
+                ref={mobile1ScreenRef}
                 style={{
-                  width: compactPhones ? '292px' : `${Math.min(pageConfig.deviceWidth, 410)}px`,
+                  backgroundColor: pageConfig.pageBg,
+                  padding: `${pageConfig.pagePadding}px`,
+                  gap: `${pageConfig.blockGap}px`,
                 }}
-                className="shrink-0 overflow-hidden rounded-[28px] border-[6px] border-slate-800 bg-slate-800 shadow-md dark:border-slate-700"
+                className="grid flex-1 grid-cols-2 content-start overflow-x-hidden overflow-y-auto select-none"
               >
-                <div className="flex items-center justify-between bg-slate-800 px-4 pt-1.5 pb-1.5 text-[10px] font-medium text-slate-300">
-                  <span className="font-mono">Stage</span>
-                  <div className="h-2.5 w-14 rounded-full bg-slate-950" />
-                  <span className="font-mono">Crop</span>
-                </div>
+                {pageConfig.showHeaderBar && (
+                  <div
+                    className={`col-span-2 border-b pb-1.5 text-xs font-semibold ${
+                      pageConfig.pageBg === '#0f172a'
+                        ? 'border-slate-800 text-white'
+                        : 'border-slate-200 text-slate-900'
+                    }`}
+                  >
+                    {pageConfig.headerTitle || 'Mobile Page Preview'}
+                  </div>
+                )}
 
-                <div
-                  style={{
-                    backgroundColor: pageConfig.pageBg,
-                    padding: `${pageConfig.pagePadding}px`,
-                    gap: `${pageConfig.blockGap}px`,
-                  }}
-                  className="grid min-h-[430px] max-h-[490px] grid-cols-2 content-start overflow-y-auto"
-                >
-                  {stageBlocks.length === 0 ? (
-                    <div className="col-span-2 flex min-h-[380px] flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300/80 p-4 text-center">
-                      <Layers className="h-6 w-6 text-slate-400" />
-                      <div className="mt-2 text-xs font-semibold text-slate-700">
-                        Mobile 1 (Crop &amp; Stage)
-                      </div>
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        Pick any image from Left. Crop/Rotate here, then press Fit Top or Fit Bottom to place it into Main Mobile 2.
-                      </p>
+                {stageBlocks.length === 0 ? (
+                  <div className="col-span-2 flex min-h-[420px] flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300/80 p-5 text-center">
+                    <Layers className="h-7 w-7 text-slate-400" />
+                    <div className="mt-2 text-xs font-semibold text-slate-700">
+                      Mobile 1 · Arrange &amp; Edit
                     </div>
-                  ) : (
-                    stageBlocks.map((blk) => {
-                      const isActive = effectiveZone === 'stage' && selectedStageBlock?.id === blk.id;
-                      const justifyClass =
-                        blk.align === 'left'
-                          ? 'justify-start'
-                          : blk.align === 'right'
-                            ? 'justify-end'
-                            : 'justify-center';
-                      const shadowClass =
-                        blk.shadow === 'elevated'
-                          ? 'shadow-lg'
-                          : blk.shadow === 'soft'
-                            ? 'shadow-sm'
-                            : blk.shadow === 'border'
-                              ? 'border border-slate-300'
-                              : '';
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Left se cropped/designed part yahan bhejein. Kisko upar, kisko neeche, kisko chhota-bada ya rotate karna hai wahin direct drag karein.
+                    </p>
+                  </div>
+                ) : (
+                  stageBlocks.map((blk, idx) => {
+                    const isActive = activeSource === 'stage' && selectedStageBlock?.id === blk.id;
+                    const isDraggingThis = stageTransform?.blockId === blk.id;
+                    const hasDirectLeft =
+                      blk.leftPercent !== null && blk.leftPercent !== undefined;
+                    const clampedLeft = hasDirectLeft
+                      ? Math.max(0, Math.min(100 - blk.widthPercent, blk.leftPercent as number))
+                      : 0;
+                    const justifyClass = hasDirectLeft
+                      ? 'justify-start'
+                      : blk.align === 'left'
+                        ? 'justify-start'
+                        : blk.align === 'right'
+                          ? 'justify-end'
+                          : 'justify-center';
+                    const shadowClass =
+                      blk.shadow === 'elevated'
+                        ? 'shadow-lg'
+                        : blk.shadow === 'soft'
+                          ? 'shadow-sm'
+                          : blk.shadow === 'border'
+                            ? 'border border-slate-300'
+                            : '';
 
-                      return (
+                    return (
+                      <div
+                        key={blk.id}
+                        style={{ marginTop: `${blk.marginTop}px` }}
+                        className={`${blk.colSpan === 'half' ? 'col-span-1' : 'col-span-2'} flex w-full ${justifyClass}`}
+                      >
                         <div
-                          key={blk.id}
-                          style={{ marginTop: `${blk.marginTop}px` }}
-                          className={`${blk.colSpan === 'half' ? 'col-span-1' : 'col-span-2'} flex w-full ${justifyClass}`}
+                          data-stage-card={blk.id}
+                          onPointerDown={(e) => startStageTransform(e, 'move', blk)}
+                          onClick={() => {
+                            setSelectedStageId(blk.id);
+                            setEditingSource('stage');
+                          }}
+                          style={{
+                            width: `${blk.widthPercent}%`,
+                            marginLeft: hasDirectLeft ? `${clampedLeft}%` : undefined,
+                            touchAction: 'none',
+                          }}
+                          className={`group relative overflow-visible cursor-move ${
+                            isDraggingThis ? '' : 'transition-[box-shadow]'
+                          }`}
                         >
+                          {/* Image Card Surface */}
                           <div
-                            onClick={() => {
-                              setSelectedStageId(blk.id);
-                              setActiveZone('stage');
-                            }}
                             style={{
-                              width: `${blk.widthPercent}%`,
                               padding: `${blk.padding}px`,
                               backgroundColor: blk.frameBg,
                               borderRadius: `${blk.borderRadius}px`,
                             }}
-                            className={`group relative cursor-pointer overflow-hidden transition-all ${shadowClass} ${
+                            className={`overflow-hidden ${shadowClass} ${
                               isActive
                                 ? 'ring-2 ring-blue-600 ring-offset-1'
                                 : 'hover:ring-1 hover:ring-blue-400'
@@ -2094,309 +2373,6 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                               block={blk}
                               onMeasured={(w, h) => updateBlockMeasuredSize('stage', blk.id, w, h)}
                             />
-                            {blk.showCaption &&
-                              (blk.captionTitle || blk.captionSubtitle || blk.ctaLabel) && (
-                                <div className="px-1 pt-1.5 pb-0.5">
-                                  {blk.captionTitle && (
-                                    <div className="text-[11px] font-semibold text-slate-900">
-                                      {blk.captionTitle}
-                                    </div>
-                                  )}
-                                  {blk.captionSubtitle && (
-                                    <div className="text-[10px] text-slate-500">
-                                      {blk.captionSubtitle}
-                                    </div>
-                                  )}
-                                  {blk.ctaLabel && (
-                                    <span className="mt-1 inline-block rounded bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-white">
-                                      {blk.ctaLabel}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-
-                            {/* Quick Send / Delete on Hover */}
-                            <div className="absolute top-1 right-1 flex items-center gap-0.5 rounded bg-slate-950/80 p-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-                              <button
-                                type="button"
-                                title="Send to Main Output"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  pushStageBlockToMain(blk, insertPosition);
-                                }}
-                                className="rounded p-1 text-emerald-300 hover:bg-emerald-600 hover:text-white"
-                              >
-                                <ArrowRight className="h-3 w-3" />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label="Delete staged image"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  removeBlockFromList('stage', blk.id);
-                                }}
-                                className="rounded p-1 text-red-300 hover:bg-red-600 hover:text-white"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-
-                <div className="flex items-center justify-between bg-slate-800 px-3 py-1.5 text-[10px] text-slate-300">
-                  <span>Insert:</span>
-                  <div className="flex items-center gap-1">
-                    {(
-                      [
-                        { id: 'top', label: 'Top' },
-                        { id: 'after-selected', label: 'After Sel' },
-                        { id: 'bottom', label: 'Bottom' },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setInsertPosition(opt.id)}
-                        className={`rounded px-1.5 py-0.5 ${
-                          insertPosition === opt.id ? 'bg-blue-600 text-white' : 'text-slate-400'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* MOBILE 2: MAIN OUTPUT MOBILE */}
-          <section className="flex flex-col rounded-xl border border-slate-200 bg-white p-3 space-y-2.5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <div className="flex items-center gap-1.5">
-                <Smartphone className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Mobile 2 · Main Output
-                </span>
-                <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                  ({mainBlocks.length})
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1">
-                {([360, 390, 430] as const).map((w) => (
-                  <button
-                    key={w}
-                    type="button"
-                    onClick={() => setPageConfig((p) => ({ ...p, deviceWidth: w }))}
-                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                      pageConfig.deviceWidth === w
-                        ? 'bg-slate-900 text-white dark:bg-blue-600'
-                        : 'border border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    {w}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Quick Main Page Bg + Reorder Selected Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] dark:border-slate-800 dark:bg-slate-950">
-              <div className="flex items-center gap-1">
-                {['#ffffff', '#f8fafc', '#fefce8', '#0f172a'].map((bg) => (
-                  <button
-                    key={bg}
-                    type="button"
-                    aria-label={`Set Main Mobile background ${bg}`}
-                    onClick={() => setPageConfig((p) => ({ ...p, pageBg: bg }))}
-                    style={{ backgroundColor: bg }}
-                    className={`h-4 w-4 rounded border ${
-                      pageConfig.pageBg === bg
-                        ? 'border-blue-600 ring-1 ring-blue-600'
-                        : 'border-slate-300 dark:border-slate-600'
-                    }`}
-                  />
-                ))}
-                <label className="ml-1 inline-flex cursor-pointer items-center gap-1 text-[10px] text-slate-600 dark:text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={pageConfig.showHeaderBar}
-                    onChange={(e) =>
-                      setPageConfig((p) => ({ ...p, showHeaderBar: e.target.checked }))
-                    }
-                    className="rounded border-slate-300 text-blue-600"
-                  />
-                  Title
-                </label>
-              </div>
-
-              {selectedMainBlock && (
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => moveBlockInList('main', selectedMainBlock.id, -1)}
-                    title="Move Up"
-                    className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                  >
-                    ↑ Up
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => moveBlockInList('main', selectedMainBlock.id, 1)}
-                    title="Move Down"
-                    className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                  >
-                    ↓ Down
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setMainBlocks((prev) =>
-                        prev.map((b) =>
-                          b.id === selectedMainBlock.id
-                            ? { ...b, colSpan: b.colSpan === 'full' ? 'half' : 'full' }
-                            : b
-                        )
-                      )
-                    }
-                    title="Toggle Full Row / Half Width"
-                    className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                  >
-                    {selectedMainBlock.colSpan === 'full' ? '1-Col' : '2-Col'}
-                  </button>
-                </div>
-              )}
-
-              {mainBlocks.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMainBlocks([]);
-                    setSelectedMainId(null);
-                  }}
-                  className="text-[10px] font-medium text-red-600 hover:underline dark:text-red-400"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-
-            {pageConfig.showHeaderBar && (
-              <input
-                type="text"
-                value={pageConfig.headerTitle}
-                onChange={(e) => setPageConfig((p) => ({ ...p, headerTitle: e.target.value }))}
-                placeholder="Mobile page header..."
-                className="w-full rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
-              />
-            )}
-
-            {/* Mobile 2 Final Output Frame */}
-            <div className="flex flex-1 justify-center overflow-x-auto">
-              <div
-                style={{
-                  width: compactPhones ? '292px' : `${Math.min(pageConfig.deviceWidth, 430)}px`,
-                }}
-                className="shrink-0 overflow-hidden rounded-[28px] border-[6px] border-slate-950 bg-slate-950 shadow-lg dark:border-slate-700"
-              >
-                <div className="flex items-center justify-between bg-slate-950 px-4 pt-1.5 pb-1.5 text-[10px] font-medium text-slate-200">
-                  <span className="font-mono">9:41</span>
-                  <div className="h-2.5 w-14 rounded-full bg-slate-900" />
-                  <span className="font-mono tabular-nums">{pageConfig.deviceWidth}w</span>
-                </div>
-
-                <div
-                  style={{
-                    backgroundColor: pageConfig.pageBg,
-                    padding: `${pageConfig.pagePadding}px`,
-                    gap: `${pageConfig.blockGap}px`,
-                  }}
-                  className="grid min-h-[430px] max-h-[490px] grid-cols-2 content-start overflow-y-auto"
-                >
-                  {pageConfig.showHeaderBar && (
-                    <div
-                      className={`col-span-2 border-b pb-1.5 text-xs font-semibold ${
-                        pageConfig.pageBg === '#0f172a'
-                          ? 'border-slate-800 text-white'
-                          : 'border-slate-200 text-slate-900'
-                      }`}
-                    >
-                      {pageConfig.headerTitle || 'Mobile Page Preview'}
-                    </div>
-                  )}
-
-                  {mainBlocks.length === 0 ? (
-                    <div className="col-span-2 flex min-h-[380px] flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300/80 p-4 text-center">
-                      <Smartphone className="h-6 w-6 text-slate-400" />
-                      <div
-                        className={`mt-2 text-xs font-semibold ${
-                          pageConfig.pageBg === '#0f172a' ? 'text-slate-200' : 'text-slate-800'
-                        }`}
-                      >
-                        Mobile 2 (Main Output)
-                      </div>
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        Your final mobile page output renders here. Press Fit Top or Fit Bottom on Mobile 1 to add items.
-                      </p>
-                    </div>
-                  ) : (
-                    mainBlocks.map((blk, idx) => {
-                      const isActive =
-                        !cleanPreviewMode &&
-                        effectiveZone === 'main' &&
-                        selectedMainBlock?.id === blk.id;
-                      const justifyClass =
-                        blk.align === 'left'
-                          ? 'justify-start'
-                          : blk.align === 'right'
-                            ? 'justify-end'
-                            : 'justify-center';
-                      const shadowClass =
-                        blk.shadow === 'elevated'
-                          ? 'shadow-lg'
-                          : blk.shadow === 'soft'
-                            ? 'shadow-sm'
-                            : blk.shadow === 'border'
-                              ? 'border border-slate-300'
-                              : '';
-
-                      return (
-                        <div
-                          key={blk.id}
-                          style={{ marginTop: `${blk.marginTop}px` }}
-                          className={`${blk.colSpan === 'half' ? 'col-span-1' : 'col-span-2'} flex w-full ${justifyClass}`}
-                        >
-                          <div
-                            onClick={() => {
-                              if (!cleanPreviewMode) {
-                                setSelectedMainId(blk.id);
-                                setActiveZone('main');
-                              }
-                            }}
-                            style={{
-                              width: `${blk.widthPercent}%`,
-                              padding: `${blk.padding}px`,
-                              backgroundColor: blk.frameBg,
-                              borderRadius: `${blk.borderRadius}px`,
-                            }}
-                            className={`group relative overflow-hidden transition-all ${shadowClass} ${
-                              cleanPreviewMode
-                                ? ''
-                                : isActive
-                                  ? 'cursor-pointer ring-2 ring-emerald-600 ring-offset-1'
-                                  : 'cursor-pointer hover:ring-1 hover:ring-emerald-400'
-                            }`}
-                          >
-                            <RenderedBlockImage
-                              block={blk}
-                              onMeasured={(w, h) => updateBlockMeasuredSize('main', blk.id, w, h)}
-                            />
-
                             {blk.showCaption &&
                               (blk.captionTitle || blk.captionSubtitle || blk.ctaLabel) && (
                                 <div className="px-1 pt-1.5 pb-0.5">
@@ -2423,60 +2399,417 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                                   )}
                                 </div>
                               )}
+                          </div>
 
-                            {!cleanPreviewMode && (
-                              <div className="absolute top-1 right-1 flex items-center gap-0.5 rounded bg-slate-950/80 p-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                          {/* Direct Interactive Handles on Active Card */}
+                          {isActive && (
+                            <>
+                              {/* Top Rotation Knob */}
+                              <div className="pointer-events-none absolute -top-3.5 left-1/2 z-30 flex -translate-x-1/2 flex-col items-center">
                                 <button
                                   type="button"
-                                  disabled={idx === 0}
-                                  aria-label="Move up"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    moveBlockInList('main', blk.id, -1);
-                                  }}
-                                  className="rounded p-1 text-white hover:bg-white/20 disabled:opacity-35"
+                                  title="Drag to rotate directly (Shift for free angle)"
+                                  onPointerDown={(e) => startStageTransform(e, 'rotate', blk)}
+                                  style={{ touchAction: 'none' }}
+                                  className="pointer-events-auto flex h-5 w-5 items-center justify-center rounded-full border border-white bg-blue-600 text-white shadow-md hover:bg-blue-700 cursor-grab active:cursor-grabbing"
                                 >
-                                  <ArrowUp className="h-3 w-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={idx === mainBlocks.length - 1}
-                                  aria-label="Move down"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    moveBlockInList('main', blk.id, 1);
-                                  }}
-                                  className="rounded p-1 text-white hover:bg-white/20 disabled:opacity-35"
-                                >
-                                  <ArrowDown className="h-3 w-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label="Remove from Main Output"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    removeBlockFromList('main', blk.id);
-                                  }}
-                                  className="rounded p-1 text-red-300 hover:bg-red-600 hover:text-white"
-                                >
-                                  <Trash2 className="h-3 w-3" />
+                                  <RotateCw className="h-3 w-3" />
                                 </button>
                               </div>
-                            )}
+
+                              {/* 4 Corner Resize Handles */}
+                              {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+                                <div
+                                  key={corner}
+                                  title="Drag corner to make smaller or bigger"
+                                  onPointerDown={(e) => startStageTransform(e, corner, blk)}
+                                  style={{ touchAction: 'none' }}
+                                  className={`absolute z-30 h-3.5 w-3.5 rounded-[2px] border-2 border-blue-600 bg-white shadow-sm ${
+                                    corner === 'nw'
+                                      ? '-top-1.5 -left-1.5 cursor-nwse-resize'
+                                      : corner === 'ne'
+                                        ? '-top-1.5 -right-1.5 cursor-nesw-resize'
+                                        : corner === 'sw'
+                                          ? '-bottom-1.5 -left-1.5 cursor-nesw-resize'
+                                          : '-bottom-1.5 -right-1.5 cursor-nwse-resize'
+                                  }`}
+                                />
+                              ))}
+
+                              {/* Live Readout Badge */}
+                              <div className="pointer-events-none absolute bottom-1 left-1 z-20 rounded bg-slate-950/85 px-1.5 py-0.5 font-mono text-[9px] font-medium text-white tabular-nums">
+                                #{idx + 1} · {Math.round(blk.widthPercent)}% · {blk.rotation}°
+                              </div>
+                            </>
+                          )}
+
+                          {/* Quick Card Actions: Reorder Up/Down + Send to Top/Bottom of M2 + Delete */}
+                          <div
+                            onPointerDown={(e) => e.stopPropagation()}
+                            className={`absolute top-1 right-1 z-30 flex items-center gap-0.5 rounded bg-slate-950/85 p-0.5 transition-opacity ${
+                              isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              title="Move Up"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                moveBlockInList('stage', blk.id, -1);
+                              }}
+                              className="rounded p-1 text-white hover:bg-white/20 disabled:opacity-35"
+                            >
+                              <ArrowUp className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === stageBlocks.length - 1}
+                              title="Move Down"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                moveBlockInList('stage', blk.id, 1);
+                              }}
+                              className="rounded p-1 text-white hover:bg-white/20 disabled:opacity-35"
+                            >
+                              <ArrowDown className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Send this card to Mobile 2"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                pushStageBlockToMain(blk, 'bottom');
+                              }}
+                              className="rounded p-1 text-emerald-300 hover:bg-emerald-600 hover:text-white"
+                            >
+                              <ArrowRight className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Delete card"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeBlockFromList('stage', blk.id);
+                              }}
+                              className="rounded p-1 text-red-300 hover:bg-red-600 hover:text-white"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
                           </div>
                         </div>
-                      );
-                    })
-                  )}
-                </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
 
-                <div className="flex justify-center bg-slate-950 py-1.5">
-                  <div className="h-1 w-20 rounded-full bg-slate-700" />
-                </div>
+              {/* Identical Home Bar */}
+              <div className="flex h-4 shrink-0 items-center justify-center bg-slate-900">
+                <div className="h-1 w-20 rounded-full bg-slate-700" />
               </div>
             </div>
-          </section>
-        </div>
+          </div>
+        </section>
+
+        {/* MOBILE 2: FINAL OUTPUT MOBILE (EXACT SAME SIZE & CHROME AS MOBILE 1) */}
+        <section className="flex min-h-0 flex-col rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
+          {/* Single Compact Aligned Header Bar (40px) */}
+          <div className="mb-2 flex min-h-[38px] shrink-0 flex-wrap items-center justify-between gap-1 border-b border-slate-100 pb-2 dark:border-slate-800">
+            <div className="flex items-center gap-1.5">
+              <Smartphone className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Mobile 2
+              </span>
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                ({mainBlocks.length})
+              </span>
+
+              <div className="ml-1 flex items-center gap-0.5">
+                {([360, 390, 430] as const).map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    onClick={() => setPageConfig((p) => ({ ...p, deviceWidth: w }))}
+                    className={`rounded px-1 py-0.5 font-mono text-[9px] ${
+                      pageConfig.deviceWidth === w
+                        ? 'bg-slate-900 text-white dark:bg-blue-600'
+                        : 'border border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400'
+                    }`}
+                  >
+                    {w}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1">
+              {/* Screen Background Swatches */}
+              <div className="flex items-center gap-0.5 pr-1">
+                {['#ffffff', '#f8fafc', '#fefce8', '#0f172a'].map((bg) => (
+                  <button
+                    key={bg}
+                    type="button"
+                    aria-label={`Set Mobile background ${bg}`}
+                    onClick={() => setPageConfig((p) => ({ ...p, pageBg: bg }))}
+                    style={{ backgroundColor: bg }}
+                    className={`h-3.5 w-3.5 rounded-xs border ${
+                      pageConfig.pageBg === bg
+                        ? 'border-blue-600 ring-1 ring-blue-600'
+                        : 'border-slate-300 dark:border-slate-600'
+                    }`}
+                  />
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setCleanPreviewMode((p) => !p)}
+                title="Clean Preview Check"
+                className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                  cleanPreviewMode
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                }`}
+              >
+                <Eye className="h-3 w-3" />
+                {cleanPreviewMode ? 'Edit' : 'Check'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleDownloadMobilePagePng()}
+                disabled={mainBlocks.length === 0 || isExportingPage}
+                title="Download Mobile 2 PNG"
+                className="inline-flex items-center gap-0.5 rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-blue-600"
+              >
+                {isExportingPage ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Download className="h-3 w-3" />
+                )}
+                PNG
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleCopyMobileHtml()}
+                disabled={mainBlocks.length === 0}
+                title="Copy Responsive Mobile HTML"
+                className="inline-flex items-center gap-0.5 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                {copiedHtml ? (
+                  <Check className="h-3 w-3 text-emerald-600" />
+                ) : (
+                  <Code2 className="h-3 w-3" />
+                )}
+                {copiedHtml ? 'Copied' : 'HTML'}
+              </button>
+
+              {mainBlocks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMainBlocks([]);
+                    setSelectedMainId(null);
+                  }}
+                  title="Clear Mobile 2"
+                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Identical Full-Height Mobile 2 Shell */}
+          <div className="flex min-h-0 flex-1 items-stretch justify-center overflow-hidden">
+            <div
+              style={{ maxWidth: `${pageConfig.deviceWidth}px` }}
+              className="flex h-full min-h-[520px] w-full flex-col overflow-hidden rounded-[30px] border-[6px] border-slate-900 bg-slate-900 shadow-lg dark:border-slate-700"
+            >
+              {/* Identical Status Bar */}
+              <div className="flex h-7 shrink-0 items-center justify-between bg-slate-900 px-5 text-[10px] font-medium text-slate-200">
+                <span className="font-mono">9:41</span>
+                <div className="h-2.5 w-16 rounded-full bg-slate-950" />
+                <span className="font-mono tabular-nums">{pageConfig.deviceWidth}w</span>
+              </div>
+
+              {/* Identical Screen Grid */}
+              <div
+                style={{
+                  backgroundColor: pageConfig.pageBg,
+                  padding: `${pageConfig.pagePadding}px`,
+                  gap: `${pageConfig.blockGap}px`,
+                }}
+                className="grid flex-1 grid-cols-2 content-start overflow-x-hidden overflow-y-auto"
+              >
+                {pageConfig.showHeaderBar && (
+                  <div
+                    className={`col-span-2 border-b pb-1.5 text-xs font-semibold ${
+                      pageConfig.pageBg === '#0f172a'
+                        ? 'border-slate-800 text-white'
+                        : 'border-slate-200 text-slate-900'
+                    }`}
+                  >
+                    {pageConfig.headerTitle || 'Mobile Page Preview'}
+                  </div>
+                )}
+
+                {mainBlocks.length === 0 ? (
+                  <div className="col-span-2 flex min-h-[420px] flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300/80 p-5 text-center">
+                    <Smartphone className="h-7 w-7 text-slate-400" />
+                    <div
+                      className={`mt-2 text-xs font-semibold ${
+                        pageConfig.pageBg === '#0f172a' ? 'text-slate-200' : 'text-slate-800'
+                      }`}
+                    >
+                      Mobile 2 · Final Output
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Mobile 1 me sab set karne ke baad <strong>Transfer → M2</strong> dabayein, exact same preview yahan live dikhega.
+                    </p>
+                  </div>
+                ) : (
+                  mainBlocks.map((blk, idx) => {
+                    const isActive =
+                      !cleanPreviewMode &&
+                      activeSource === 'main' &&
+                      selectedMainBlock?.id === blk.id;
+                    const hasDirectLeft =
+                      blk.leftPercent !== null && blk.leftPercent !== undefined;
+                    const clampedLeft = hasDirectLeft
+                      ? Math.max(0, Math.min(100 - blk.widthPercent, blk.leftPercent as number))
+                      : 0;
+                    const justifyClass = hasDirectLeft
+                      ? 'justify-start'
+                      : blk.align === 'left'
+                        ? 'justify-start'
+                        : blk.align === 'right'
+                          ? 'justify-end'
+                          : 'justify-center';
+                    const shadowClass =
+                      blk.shadow === 'elevated'
+                        ? 'shadow-lg'
+                        : blk.shadow === 'soft'
+                          ? 'shadow-sm'
+                          : blk.shadow === 'border'
+                            ? 'border border-slate-300'
+                            : '';
+
+                    return (
+                      <div
+                        key={blk.id}
+                        style={{ marginTop: `${blk.marginTop}px` }}
+                        className={`${blk.colSpan === 'half' ? 'col-span-1' : 'col-span-2'} flex w-full ${justifyClass}`}
+                      >
+                        <div
+                          onClick={() => {
+                            if (!cleanPreviewMode) {
+                              setSelectedMainId(blk.id);
+                              setEditingSource('main');
+                            }
+                          }}
+                          style={{
+                            width: `${blk.widthPercent}%`,
+                            marginLeft: hasDirectLeft ? `${clampedLeft}%` : undefined,
+                            padding: `${blk.padding}px`,
+                            backgroundColor: blk.frameBg,
+                            borderRadius: `${blk.borderRadius}px`,
+                          }}
+                          className={`group relative overflow-hidden transition-all ${shadowClass} ${
+                            cleanPreviewMode
+                              ? ''
+                              : isActive
+                                ? 'cursor-pointer ring-2 ring-emerald-600 ring-offset-1'
+                                : 'cursor-pointer hover:ring-1 hover:ring-emerald-400'
+                          }`}
+                        >
+                          <RenderedBlockImage
+                            block={blk}
+                            onMeasured={(w, h) => updateBlockMeasuredSize('main', blk.id, w, h)}
+                          />
+
+                          {blk.showCaption &&
+                            (blk.captionTitle || blk.captionSubtitle || blk.ctaLabel) && (
+                              <div className="px-1 pt-1.5 pb-0.5">
+                                {blk.captionTitle && (
+                                  <div
+                                    className={`text-[11px] font-semibold ${
+                                      blk.frameBg === '#0f172a' || pageConfig.pageBg === '#0f172a'
+                                        ? 'text-white'
+                                        : 'text-slate-900'
+                                    }`}
+                                  >
+                                    {blk.captionTitle}
+                                  </div>
+                                )}
+                                {blk.captionSubtitle && (
+                                  <div className="text-[10px] text-slate-500">
+                                    {blk.captionSubtitle}
+                                  </div>
+                                )}
+                                {blk.ctaLabel && (
+                                  <span className="mt-1 inline-block rounded bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-white">
+                                    {blk.ctaLabel}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                          {!cleanPreviewMode && (
+                            <div className="absolute top-1 right-1 flex items-center gap-0.5 rounded bg-slate-950/80 p-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                aria-label="Move up"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  moveBlockInList('main', blk.id, -1);
+                                }}
+                                className="rounded p-1 text-white hover:bg-white/20 disabled:opacity-35"
+                              >
+                                <ArrowUp className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === mainBlocks.length - 1}
+                                aria-label="Move down"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  moveBlockInList('main', blk.id, 1);
+                                }}
+                                className="rounded p-1 text-white hover:bg-white/20 disabled:opacity-35"
+                              >
+                                <ArrowDown className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Remove from Mobile 2"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  removeBlockFromList('main', blk.id);
+                                }}
+                                className="rounded p-1 text-red-300 hover:bg-red-600 hover:text-white"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Identical Home Bar */}
+              <div className="flex h-4 shrink-0 items-center justify-center bg-slate-900">
+                <div className="h-1 w-20 rounded-full bg-slate-700" />
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   );

@@ -674,8 +674,12 @@ export default function App() {
 
       {/* Main Content Workspace (Scrolls Independently) */}
       <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Top Bar */}
-        <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-5 dark:border-slate-800 dark:bg-slate-900">
+        {/* Top Bar (hidden on desktop in Page Designer for full-height dual-mobile view) */}
+        <header
+          className={`${
+            activeTab === 'page' ? 'flex h-11 lg:hidden' : 'flex h-14'
+          } shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-5 dark:border-slate-800 dark:bg-slate-900`}
+        >
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
@@ -755,11 +759,13 @@ export default function App() {
 
         {/* Scrollable Viewport Body */}
         <main
-          className={`flex-1 overflow-y-auto ${
-            activeTab === 'page' ? 'p-2.5 sm:p-3 lg:p-4' : 'p-4 sm:p-6 lg:p-8'
+          className={`flex-1 ${
+            activeTab === 'page'
+              ? 'overflow-y-auto xl:overflow-hidden p-2 lg:p-2.5'
+              : 'overflow-y-auto p-4 sm:p-6 lg:p-8'
           }`}
         >
-          <div className={`mx-auto ${activeTab === 'page' ? 'max-w-none' : 'max-w-6xl'}`}>
+          <div className={`mx-auto ${activeTab === 'page' ? 'h-full max-w-none' : 'max-w-6xl'}`}>
             {activeTab === 'vault' && (
               <TokenVaultView
                 vaultMeta={vaultMeta}
@@ -864,6 +870,10 @@ export default function App() {
                 branch={prefs.branch}
                 repoImages={images}
                 externalHistory={externalHistory}
+                sidebarHidden={sidebarHidden}
+                onToggleSidebar={() => setSidebarHidden((prev) => !prev)}
+                darkMode={darkMode}
+                onToggleDarkMode={() => setDarkMode((prev) => !prev)}
                 onSavedToGitHub={handleUploadComplete}
                 onNavigateVault={() => navigateTo('vault')}
               />
