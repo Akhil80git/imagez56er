@@ -3132,12 +3132,64 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
         </section>
       </div>
 
-      {/* RIGHT PANE (7/12): PAGES HISTORY + SINGLE MOBILE / SINGLE DESKTOP CANVAS */}
-      <div className="flex min-h-0 flex-col gap-2 xl:col-span-7">
-        {/* 1. PAGE MANAGER BAR: Active Page Name, History (N), + New Page, Unique URL & Mode Switcher */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900">
-          {/* Active Page Title + History + New Page */}
-          <div className="flex flex-wrap items-center gap-1.5">
+      {/* RIGHT PANE (7/12): FULL-HEIGHT SINGLE CANVAS + RIGHT VERTICAL NAV RAIL */}
+      <div className="flex min-h-0 flex-col gap-2 lg:flex-row xl:col-span-7">
+        {/* 1. FULL-HEIGHT SINGLE CANVAS AREA (Top-aligned so bottom is never clipped) */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {viewportMode === 'mobile' ? (
+            <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex min-h-0 flex-1 items-stretch justify-center overflow-hidden">
+                <div
+                  style={{ maxWidth: `${mobileConfig.deviceWidth}px` }}
+                  className="flex h-full min-h-[540px] lg:min-h-0 w-full flex-col overflow-hidden rounded-[26px] border-[4px] border-slate-900 bg-slate-900 shadow-lg dark:border-slate-700"
+                >
+                  <div className="flex h-5 shrink-0 items-center justify-between bg-slate-900 px-4 text-[10px] font-medium text-slate-200">
+                    <span className="font-mono truncate max-w-[120px]">
+                      {cleanPreview ? 'Preview' : activePage.name}
+                    </span>
+                    <div className="h-2 w-14 rounded-full bg-slate-950" />
+                    <span className="font-mono tabular-nums">{mobileConfig.deviceWidth}w</span>
+                  </div>
+
+                  {renderSingleCanvas()}
+
+                  <div className="flex h-3 shrink-0 items-center justify-center bg-slate-900">
+                    <div className="h-1 w-16 rounded-full bg-slate-700" />
+                  </div>
+                </div>
+              </div>
+            </section>
+          ) : (
+            <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex h-8 shrink-0 items-center justify-between border-b border-slate-200 bg-slate-100 px-3 dark:border-slate-800 dark:bg-slate-950">
+                <div className="flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-red-400" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                  <span className="ml-2 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                    {activePage.name}
+                  </span>
+                </div>
+                <div className="max-w-[50%] truncate rounded bg-white px-2.5 py-0.5 font-mono text-[10px] text-slate-500 shadow-2xs dark:bg-slate-900 dark:text-slate-400">
+                  {liveMobileUrl}
+                </div>
+                <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                  {desktopConfig.deviceWidth}px · {desktopBlocks.length}
+                </span>
+              </div>
+
+              {renderSingleCanvas()}
+            </section>
+          )}
+        </div>
+
+        {/* 2. RIGHT VERTICAL NAV RAIL (All Page Manager, Sync, URL/QR, Canvas & Layer Tools) */}
+        <aside className="flex w-full shrink-0 flex-col gap-2.5 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2.5 lg:w-[200px] dark:border-slate-800 dark:bg-slate-900">
+          {/* Page Identity & History */}
+          <div className="space-y-1.5 border-b border-slate-100 pb-2.5 dark:border-slate-800">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Page
+            </div>
             <input
               type="text"
               aria-label="Current Page Name"
@@ -3149,33 +3201,37 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                 );
               }}
               placeholder="Page Name"
-              className="w-32 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => setShowHistoryModal(true)}
+                title="Open saved pages history (each page has its own URL)"
+                className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[10px] font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              >
+                <History className="h-3 w-3 text-blue-600 shrink-0" />
+                <span className="truncate">Pages ({savedPages.length})</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setShowHistoryModal(true)}
-              title="Open saved pages history (each page has its own URL)"
-              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-            >
-              <History className="h-3.5 w-3.5 text-blue-600" />
-              Pages ({savedPages.length})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleCreateNewPage()}
-              title="Create a brand-new blank page with its own unique URL"
-              className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-blue-600"
-            >
-              <FilePlus2 className="h-3.5 w-3.5" />
-              New Page
-            </button>
+              <button
+                type="button"
+                onClick={() => handleCreateNewPage()}
+                title="Create a brand-new blank page with its own unique URL"
+                className="inline-flex items-center justify-center gap-1 rounded-md bg-slate-900 px-1.5 py-1 text-[10px] font-semibold text-white hover:bg-slate-800 dark:bg-blue-600"
+              >
+                <FilePlus2 className="h-3 w-3 shrink-0" />
+                <span>New</span>
+              </button>
+            </div>
           </div>
 
-          {/* Mobile / Desktop Mode Tabs + Actions */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+          {/* Mobile / Desktop Mode Tabs */}
+          <div className="space-y-1.5 border-b border-slate-100 pb-2.5 dark:border-slate-800">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Screen
+            </div>
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
               <button
                 type="button"
                 onClick={() => {
@@ -3184,14 +3240,14 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                     setEditingSource(mobileBlocks.length > 0 ? 'stage' : 'draft');
                   }
                 }}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                className={`inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-semibold transition-colors ${
                   viewportMode === 'mobile'
                     ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
                 }`}
               >
-                <Smartphone className="h-3.5 w-3.5 text-blue-600" />
-                Mobile ({mobileBlocks.length})
+                <Smartphone className="h-3 w-3 text-blue-600 shrink-0" />
+                <span>Mob ({mobileBlocks.length})</span>
               </button>
 
               <button
@@ -3202,17 +3258,46 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                     setEditingSource(desktopBlocks.length > 0 ? 'stage' : 'draft');
                   }
                 }}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                className={`inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-semibold transition-colors ${
                   viewportMode === 'desktop'
                     ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
                 }`}
               >
-                <Monitor className="h-3.5 w-3.5 text-violet-600" />
-                Desktop ({desktopBlocks.length})
+                <Monitor className="h-3 w-3 text-violet-600 shrink-0" />
+                <span>Desk ({desktopBlocks.length})</span>
               </button>
             </div>
 
+            {viewportMode === 'desktop' && mobileBlocks.length > 0 && (
+              <button
+                type="button"
+                onClick={handleCopyLayoutFromOtherViewport}
+                title="Copy images from Mobile into Desktop"
+                className="flex w-full items-center justify-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <Copy className="h-3 w-3 text-blue-600" />
+                Copy From Mobile
+              </button>
+            )}
+            {viewportMode === 'mobile' && desktopBlocks.length > 0 && (
+              <button
+                type="button"
+                onClick={handleCopyLayoutFromOtherViewport}
+                title="Copy images from Desktop into Mobile"
+                className="flex w-full items-center justify-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <Copy className="h-3 w-3 text-violet-600" />
+                Copy From Desktop
+              </button>
+            )}
+          </div>
+
+          {/* Sync, Live URL, QR & HTML */}
+          <div className="space-y-1.5 border-b border-slate-100 pb-2.5 dark:border-slate-800">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Publish &amp; Share
+            </div>
             <button
               type="button"
               onClick={() => void handleSyncPageNow()}
@@ -3222,7 +3307,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                   ? 'Page GitHub par synced hai (dobara sync karne ke liye click karein)'
                   : 'Page banne ke baad GitHub par ek click me sync karein'
               }
-              className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[10px] font-semibold transition-colors ${
+              className={`flex w-full items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
                 ghSyncStatus === 'syncing'
                   ? 'border-blue-600 bg-blue-600 text-white'
                   : isCurrentPageSynced
@@ -3231,11 +3316,11 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
               }`}
             >
               {ghSyncStatus === 'syncing' ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : isCurrentPageSynced ? (
-                <Check className="h-3 w-3" />
+                <Check className="h-3.5 w-3.5" />
               ) : (
-                <UploadCloud className="h-3 w-3" />
+                <UploadCloud className="h-3.5 w-3.5" />
               )}
               {ghSyncStatus === 'syncing'
                 ? 'Syncing...'
@@ -3244,81 +3329,84 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                   : 'Sync Page'}
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard.writeText(liveMobileUrl);
-                setCopiedPageId(activePage.id);
-                setTimeout(() => setCopiedPageId(null), 1600);
-              }}
-              title="Copy this page's own unique live URL"
-              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              {copiedPageId === activePage.id ? (
-                <Check className="h-3 w-3 text-emerald-600" />
-              ) : (
-                <Link2 className="h-3 w-3 text-blue-600" />
-              )}
-              {copiedPageId === activePage.id ? 'Copied URL' : 'Copy URL'}
-            </button>
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(liveMobileUrl);
+                  setCopiedPageId(activePage.id);
+                  setTimeout(() => setCopiedPageId(null), 1600);
+                }}
+                title="Copy this page's own unique live URL"
+                className="inline-flex items-center justify-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                {copiedPageId === activePage.id ? (
+                  <Check className="h-3 w-3 text-emerald-600" />
+                ) : (
+                  <Link2 className="h-3 w-3 text-blue-600" />
+                )}
+                {copiedPageId === activePage.id ? 'Copied' : 'URL'}
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setShowQrModal(true)}
-              title="Show QR code & live URL for this page"
-              className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-semibold ${
-                showQrModal
-                  ? 'border-emerald-600 bg-emerald-600 text-white'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-              }`}
-            >
-              <QrCode className="h-3 w-3 text-emerald-600" />
-              QR Live
-            </button>
+              <button
+                type="button"
+                onClick={() => setShowQrModal(true)}
+                title="Show QR code & live URL for this page"
+                className={`inline-flex items-center justify-center gap-1 rounded border px-1.5 py-1 text-[10px] font-semibold ${
+                  showQrModal
+                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                }`}
+              >
+                <QrCode className="h-3 w-3 text-emerald-600" />
+                QR Live
+              </button>
+            </div>
 
             <button
               type="button"
               onClick={() => void handleCopyResponsiveHtml()}
               disabled={totalCombinedBlocks === 0}
               title="Copy combined Mobile + Desktop HTML for this page"
-              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="flex w-full items-center justify-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               {copiedHtml ? (
                 <Check className="h-3 w-3 text-emerald-600" />
               ) : (
                 <Code2 className="h-3 w-3" />
               )}
-              {copiedHtml ? 'Copied' : 'HTML'}
+              {copiedHtml ? 'Copied HTML' : 'Copy HTML'}
             </button>
-          </div>
-        </div>
 
-        {ghSyncError && !showQrModal && (
-          <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[11px] text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
-            <span className="truncate">{ghSyncError}</span>
-            <button
-              type="button"
-              onClick={() => setGhSyncError(null)}
-              className="shrink-0 font-semibold underline"
-            >
-              Close
-            </button>
+            {ghSyncError && !showQrModal && (
+              <div className="rounded border border-red-200 bg-red-50 p-1.5 text-[10px] text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+                <div className="break-words">{ghSyncError}</div>
+                <button
+                  type="button"
+                  onClick={() => setGhSyncError(null)}
+                  className="mt-1 font-semibold underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
           </div>
-        )}
 
-        {/* 2. COMPACT CANVAS CONTROLS BAR (Width, BG, Gap, Layering, Rows/Stack, Preview, PNG) */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div className="flex items-center gap-0.5">
+          {/* Canvas Width, Background & Gap */}
+          <div className="space-y-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Canvas
+            </div>
+            <div className="grid grid-cols-3 gap-1">
               {widthChoices.map((w) => (
                 <button
                   key={w}
                   type="button"
                   onClick={() => setActiveConfig((p) => ({ ...p, deviceWidth: w }))}
-                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                  className={`rounded py-0.5 font-mono text-[10px] ${
                     activeConfig.deviceWidth === w
                       ? 'bg-slate-900 text-white dark:bg-blue-600'
-                      : 'border border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400'
+                      : 'border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300'
                   }`}
                 >
                   {w}
@@ -3326,75 +3414,59 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
               ))}
             </div>
 
-            <div className="flex items-center gap-0.5 px-1">
-              {['#ffffff', '#f8fafc', '#fefce8', '#0f172a'].map((bg) => (
-                <button
-                  key={bg}
-                  type="button"
-                  aria-label={`Set canvas background ${bg}`}
-                  onClick={() => setActiveConfig((p) => ({ ...p, pageBg: bg }))}
-                  style={{ backgroundColor: bg }}
-                  className={`h-3.5 w-3.5 rounded-xs border ${
-                    activeConfig.pageBg === bg
-                      ? 'border-blue-600 ring-1 ring-blue-600'
-                      : 'border-slate-300 dark:border-slate-600'
-                  }`}
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1">
+                {['#ffffff', '#f8fafc', '#fefce8', '#0f172a'].map((bg) => (
+                  <button
+                    key={bg}
+                    type="button"
+                    aria-label={`Set canvas background ${bg}`}
+                    onClick={() => setActiveConfig((p) => ({ ...p, pageBg: bg }))}
+                    style={{ backgroundColor: bg }}
+                    className={`h-4 w-4 rounded-xs border ${
+                      activeConfig.pageBg === bg
+                        ? 'border-blue-600 ring-1 ring-blue-600'
+                        : 'border-slate-300 dark:border-slate-600'
+                    }`}
+                  />
+                ))}
+              </div>
+
+              <label
+                title="Gap between images (px)"
+                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+              >
+                <span>Gap</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={64}
+                  value={activeConfig.blockGap}
+                  onChange={(e) =>
+                    setActiveConfig((p) => ({
+                      ...p,
+                      blockGap: Math.max(0, Math.min(64, Number(e.target.value) || 0)),
+                    }))
+                  }
+                  className="w-7 bg-transparent text-center font-mono text-[10px] font-semibold text-slate-900 focus:outline-none dark:text-slate-100"
                 />
-              ))}
+              </label>
             </div>
-
-            <label
-              title="Gap between images (px)"
-              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-            >
-              <span>Gap</span>
-              <input
-                type="number"
-                min={0}
-                max={64}
-                value={activeConfig.blockGap}
-                onChange={(e) =>
-                  setActiveConfig((p) => ({
-                    ...p,
-                    blockGap: Math.max(0, Math.min(64, Number(e.target.value) || 0)),
-                  }))
-                }
-                className="w-8 bg-transparent text-center font-mono text-[10px] font-semibold text-slate-900 focus:outline-none dark:text-slate-100"
-              />
-            </label>
-
-            {viewportMode === 'desktop' && mobileBlocks.length > 0 && (
-              <button
-                type="button"
-                onClick={handleCopyLayoutFromOtherViewport}
-                title="Copy images from Mobile into Desktop"
-                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              >
-                <Copy className="h-3 w-3 text-blue-600" />
-                From Mobile
-              </button>
-            )}
-            {viewportMode === 'mobile' && desktopBlocks.length > 0 && (
-              <button
-                type="button"
-                onClick={handleCopyLayoutFromOtherViewport}
-                title="Copy images from Desktop into Mobile"
-                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              >
-                <Copy className="h-3 w-3 text-violet-600" />
-                From Desktop
-              </button>
-            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1">
+          {/* Layering, Auto-Arrange, Preview & Export */}
+          <div className="space-y-1.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Tools
+            </div>
+
             {selectedStageBlock && !cleanPreview && (
-              <>
+              <div className="grid grid-cols-3 gap-1">
                 <button
                   type="button"
                   title="Bring Forward (Overlay Top)"
                   onClick={() => bringBlockToFront(selectedStageBlock.id)}
-                  className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="rounded border border-slate-200 bg-slate-50 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   Front
                 </button>
@@ -3402,7 +3474,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                   type="button"
                   title="Send Backward"
                   onClick={() => sendBlockToBack(selectedStageBlock.id)}
-                  className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="rounded border border-slate-200 bg-slate-50 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   Back
                 </button>
@@ -3410,20 +3482,20 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                   type="button"
                   title="Remove selected image"
                   onClick={() => removeStageBlock(selectedStageBlock.id)}
-                  className="rounded border border-red-200 bg-red-50 p-1 text-red-600 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
+                  className="inline-flex items-center justify-center rounded border border-red-200 bg-red-50 py-1 text-red-600 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
-              </>
+              </div>
             )}
 
             {activeBlocks.length > 1 && (
-              <>
+              <div className="grid grid-cols-2 gap-1">
                 <button
                   type="button"
                   title="Auto-arrange images side by side into rows with exact Gap"
                   onClick={handleAutoArrangeRows}
-                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="inline-flex items-center justify-center gap-1 rounded border border-slate-200 bg-slate-50 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <LayoutGrid className="h-3 w-3" />
                   Rows
@@ -3432,42 +3504,44 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                   type="button"
                   title="Stack images vertically with exact Gap"
                   onClick={handleStackBlocksWithGap}
-                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="inline-flex items-center justify-center gap-1 rounded border border-slate-200 bg-slate-50 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <Rows3 className="h-3 w-3" />
                   Stack
                 </button>
-              </>
+              </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => setCleanPreview((p) => !p)}
-              title="Toggle clean output preview without selection outlines"
-              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
-                cleanPreview
-                  ? 'border-emerald-600 bg-emerald-600 text-white'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-              }`}
-            >
-              {cleanPreview ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-              {cleanPreview ? 'Edit Mode' : 'Preview'}
-            </button>
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => setCleanPreview((p) => !p)}
+                title="Toggle clean output preview without selection outlines"
+                className={`inline-flex items-center justify-center gap-1 rounded border py-1 text-[10px] font-medium ${
+                  cleanPreview
+                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                }`}
+              >
+                {cleanPreview ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                {cleanPreview ? 'Edit' : 'Preview'}
+              </button>
 
-            <button
-              type="button"
-              onClick={() => void handleDownloadActivePng()}
-              disabled={activeBlocks.length === 0 || isExportingPage}
-              title={`Download ${viewportMode} PNG`}
-              className="inline-flex items-center gap-1 rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-blue-600"
-            >
-              {isExportingPage ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Download className="h-3 w-3" />
-              )}
-              PNG
-            </button>
+              <button
+                type="button"
+                onClick={() => void handleDownloadActivePng()}
+                disabled={activeBlocks.length === 0 || isExportingPage}
+                title={`Download ${viewportMode} PNG`}
+                className="inline-flex items-center justify-center gap-1 rounded bg-slate-900 py-1 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-blue-600"
+              >
+                {isExportingPage ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Download className="h-3 w-3" />
+                )}
+                PNG
+              </button>
+            </div>
 
             {activeBlocks.length > 0 && (
               <button
@@ -3477,60 +3551,14 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                   setActiveSelectedId(null);
                 }}
                 title={`Clear ${viewportMode} screen`}
-                className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
+                className="flex w-full items-center justify-center gap-1 rounded border border-red-200/70 bg-red-50/50 py-1 text-[10px] font-medium text-red-600 hover:bg-red-100 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-3 w-3" />
+                Clear Screen
               </button>
             )}
           </div>
-        </div>
-
-        {/* 3. SINGLE CANVAS AREA (1 Phone for Mobile OR 1 Browser Frame for Desktop) */}
-        {viewportMode === 'mobile' ? (
-          <section className="flex min-h-0 flex-1 flex-col overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex min-h-[700px] flex-1 items-stretch justify-center">
-              <div
-                style={{ maxWidth: `${mobileConfig.deviceWidth}px` }}
-                className="flex min-h-[700px] w-full flex-1 flex-col overflow-hidden rounded-[26px] border-[4px] border-slate-900 bg-slate-900 shadow-lg dark:border-slate-700"
-              >
-                <div className="flex h-5 shrink-0 items-center justify-between bg-slate-900 px-4 text-[10px] font-medium text-slate-200">
-                  <span className="font-mono truncate max-w-[120px]">
-                    {cleanPreview ? 'Preview' : activePage.name}
-                  </span>
-                  <div className="h-2 w-14 rounded-full bg-slate-950" />
-                  <span className="font-mono tabular-nums">{mobileConfig.deviceWidth}w</span>
-                </div>
-
-                {renderSingleCanvas()}
-
-                <div className="flex h-3 shrink-0 items-center justify-center bg-slate-900">
-                  <div className="h-1 w-16 rounded-full bg-slate-700" />
-                </div>
-              </div>
-            </div>
-          </section>
-        ) : (
-          <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex h-8 shrink-0 items-center justify-between border-b border-slate-200 bg-slate-100 px-3 dark:border-slate-800 dark:bg-slate-950">
-              <div className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-red-400" />
-                <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
-                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
-                <span className="ml-2 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                  {activePage.name}
-                </span>
-              </div>
-              <div className="max-w-[55%] truncate rounded bg-white px-3 py-0.5 font-mono text-[10px] text-slate-500 shadow-2xs dark:bg-slate-900 dark:text-slate-400">
-                {liveMobileUrl}
-              </div>
-              <span className="font-mono text-[10px] text-slate-500 tabular-nums">
-                {desktopConfig.deviceWidth}px · {desktopBlocks.length} layer{desktopBlocks.length === 1 ? '' : 's'}
-              </span>
-            </div>
-
-            {renderSingleCanvas()}
-          </section>
-        )}
+        </aside>
       </div>
 
       {/* SAVED PAGES HISTORY MODAL (Multiple Pages + Individual Unique URLs + Instant Load) */}
