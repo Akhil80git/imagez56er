@@ -52,8 +52,10 @@ export interface MobileImageBlock {
   showCaption: boolean;
 }
 
+export type DeviceCanvasWidth = 360 | 390 | 430 | 1024 | 1280 | 1440;
+
 export interface MobilePageConfig {
-  deviceWidth: 360 | 390 | 430;
+  deviceWidth: DeviceCanvasWidth;
   pageBg: string;
   pagePadding: number;
   blockGap: number;
@@ -166,9 +168,12 @@ export function computeFreeCanvasHeightPx(
   blocks: MobileImageBlock[],
   config: MobilePageConfig
 ): number {
-  const minH = Math.round(config.deviceWidth * 1.65);
+  const isDesktop = config.deviceWidth >= 768;
+  const minH = isDesktop
+    ? Math.round(config.deviceWidth * 0.56)
+    : Math.round(config.deviceWidth * 1.65);
   if (blocks.length === 0) return minH;
-  const headerOffset = config.showHeaderBar ? 42 : 0;
+  const headerOffset = config.showHeaderBar ? 44 : 0;
   let maxBottom = headerOffset;
   for (const blk of blocks) {
     const h = estimateBlockHeightPx(blk, config.deviceWidth);
@@ -487,11 +492,13 @@ export async function renderMobilePageToPng(
     })
   );
 
+  const isDesktop = pageW >= 768;
   const maxContentY = prepared.reduce(
     (max, item) => Math.max(max, item.cardY + item.cardH + config.pagePadding),
     config.showHeaderBar ? 60 : 320
   );
-  const totalH = Math.max(Math.round(pageW * 1.65), Math.ceil(maxContentY));
+  const minPngH = isDesktop ? Math.round(pageW * 0.56) : Math.round(pageW * 1.65);
+  const totalH = Math.max(minPngH, Math.ceil(maxContentY));
 
   const canvas = document.createElement('canvas');
   canvas.width = pageW * scale;
@@ -703,6 +710,111 @@ export function generateStandaloneMobileHtml(
 </head>
 <body>
 ${sectionHtml}
+</body>
+</html>`;
+}
+
+export function generateResponsivePageHtml(params: {
+  mobileBlocks: MobileImageBlock[];
+  mobileConfig: MobilePageConfig;
+  desktopBlocks: MobileImageBlock[];
+  desktopConfig: MobilePageConfig;
+}): string {
+  const { mobileBlocks, mobileConfig, desktopBlocks, desktopConfig } = params;
+  const hasMobile = mobileBlocks.length > 0;
+  const hasDesktop = desktopBlocks.length > 0;
+
+  if (!hasMobile && !hasDesktop) {
+    return generateMobilePageHtml([], mobileConfig);
+  }
+  if (hasMobile && !hasDesktop) {
+    return generateMobilePageHtml(mobileBlocks, mobileConfig);
+  }
+  if (!hasMobile && hasDesktop) {
+    const deskSection = generateMobilePageHtml(desktopBlocks, desktopConfig).replace(
+      'class="gitcdn-mobile-canvas"',
+      'class="gitcdn-desktop-canvas"'
+    );
+    return `<style>
+  .gitcdn-desktop-canvas { width: 100% !important; max-width: ${desktopConfig.deviceWidth}px !important; margin: 0 auto !important; box-sizing: border-box !important; }
+</style>
+${deskSection}`;
+  }
+
+  const mobSection = generateMobilePageHtml(mobileBlocks, mobileConfig);
+  const deskSection = generateMobilePageHtml(desktopBlocks, desktopConfig).replace(
+    'class="gitcdn-mobile-canvas"',
+    'class="gitcdn-desktop-canvas"'
+  );
+
+  return `<style>
+  .gitcdn-view-mobile { display: block; width: 100%; }
+  .gitcdn-view-desktop { display: none; width: 100%; }
+  .gitcdn-mobile-canvas { width: 100% !important; max-width: 100% !important; margin: 0 auto !important; box-sizing: border-box !important; }
+  @media (min-width: 640px) {
+    .gitcdn-mobile-canvas { max-width: ${mobileConfig.deviceWidth}px !important; }
+  }
+  @media (min-width: 768px) {
+    .gitcdn-view-mobile { display: none !important; }
+    .gitcdn-view-desktop { display: block !important; }
+    .gitcdn-desktop-canvas { width: 100% !important; max-width: ${desktopConfig.deviceWidth}px !important; margin: 0 auto !important; box-sizing: border-box !important; }
+  }
+</style>
+<div class="gitcdn-view-mobile">
+${mobSection}
+</div>
+<div class="gitcdn-view-desktop">
+${deskSection}
+</div>`;
+}
+
+export function generateStandaloneResponsiveHtml(params: {
+  mobileBlocks: MobileImageBlock[];
+  mobileConfig: MobilePageConfig;
+  desktopBlocks: MobileImageBlock[];
+  desktopConfig: MobilePageConfig;
+}): string {
+  const { mobileBlocks, mobileConfig, desktopBlocks, desktopConfig } = params;
+  const hasDesktop = desktopBlocks.length > 0;
+  const hasMobile = mobileBlocks.length > 0;
+
+  if (hasMobile && !hasDesktop) {
+    return generateStandaloneMobileHtml(mobileBlocks, mobileConfig);
+  }
+
+  const bodySnippet = generateResponsivePageHtml(params);
+  const title = escapeHtml(
+    (hasDesktop ? desktopConfig.headerTitle : mobileConfig.headerTitle) || 'Responsive Showcase Page'
+  );
+  const mobBg = escapeHtml(mobileConfig.pageBg || '#ffffff');
+  const deskBg = escapeHtml(desktopConfig.pageBg || '#ffffff');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>${title}</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      min-height: 100dvh;
+      background: ${hasMobile ? mobBg : deskBg};
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-text-size-adjust: 100%;
+    }
+    @media (min-width: 768px) {
+      html, body {
+        background: ${hasDesktop ? deskBg : mobBg};
+      }
+    }
+  </style>
+</head>
+<body>
+${bodySnippet}
 </body>
 </html>`;
 }

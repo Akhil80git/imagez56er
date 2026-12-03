@@ -9,9 +9,13 @@ import {
   Crop,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
+  FilePlus2,
   FlipHorizontal2,
   FlipVertical2,
   FolderOpen,
+  History,
   ImagePlus,
   Layers,
   LayoutGrid,
@@ -19,6 +23,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Monitor,
   Moon,
   Palette,
   PanelLeftClose,
@@ -52,8 +57,8 @@ import {
   createDefaultBlock,
   DEFAULT_CROP,
   estimateBlockHeightPx,
-  generateMobilePageHtml,
-  generateStandaloneMobileHtml,
+  generateResponsivePageHtml,
+  generateStandaloneResponsiveHtml,
   getCroppedPixelDimensions,
   getPresetAspectRatio,
   getRotatedDimensions,
@@ -62,6 +67,7 @@ import {
   renderMobilePageToPng,
   type CropPreset,
   type CropRect,
+  type DeviceCanvasWidth,
   type MobileImageBlock,
   type MobilePageConfig,
   type OutputFormat,
@@ -79,6 +85,17 @@ interface CatalogImageItem {
   sizeBytes: number;
   width?: number;
   height?: number;
+}
+
+interface SavedPageRecord {
+  id: string;
+  name: string;
+  slug: string;
+  mobileBlocks: MobileImageBlock[];
+  mobileConfig: MobilePageConfig;
+  desktopBlocks: MobileImageBlock[];
+  desktopConfig: MobilePageConfig;
+  updatedAt: number;
 }
 
 interface PageBuilderViewProps {
@@ -101,6 +118,84 @@ type StudioTab = 'crop' | 'size' | 'design';
 type DragHandle = 'move' | 'nw' | 'ne' | 'sw' | 'se' | null;
 type StageTransformMode = 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'rotate';
 type EditingSource = 'draft' | 'stage';
+type ViewportMode = 'mobile' | 'desktop';
+
+const PAGES_STORAGE_KEY = 'gitcdn_studio_pages_v1';
+const ACTIVE_PAGE_STORAGE_KEY = 'gitcdn_studio_active_page_v1';
+
+const DEFAULT_MOBILE_CONFIG: MobilePageConfig = {
+  deviceWidth: 390,
+  pageBg: '#ffffff',
+  pagePadding: 14,
+  blockGap: 10,
+  showHeaderBar: false,
+  headerTitle: 'Mobile Page Preview',
+};
+
+const DEFAULT_DESKTOP_CONFIG: MobilePageConfig = {
+  deviceWidth: 1280,
+  pageBg: '#ffffff',
+  pagePadding: 32,
+  blockGap: 16,
+  showHeaderBar: false,
+  headerTitle: 'Desktop Page Preview',
+};
+
+function makePageSlug(name: string): string {
+  const stem = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 20);
+  const rand = Math.random().toString(36).slice(2, 7);
+  const base = stem ? `${stem}-${rand}` : `pg-${rand}`;
+  return base.length >= 4 ? base : `page-${base}`;
+}
+
+function createBlankPageRecord(indexNumber: number, customName?: string): SavedPageRecord {
+  const name = customName?.trim() || `Page ${indexNumber}`;
+  return {
+    id: `page-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    slug: makePageSlug(name),
+    mobileBlocks: [],
+    mobileConfig: { ...DEFAULT_MOBILE_CONFIG },
+    desktopBlocks: [],
+    desktopConfig: { ...DEFAULT_DESKTOP_CONFIG },
+    updatedAt: Date.now(),
+  };
+}
+
+function loadInitialPagesState(): { pages: SavedPageRecord[]; activeId: string } {
+  try {
+    const raw = localStorage.getItem(PAGES_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as SavedPageRecord[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const savedActive = localStorage.getItem(ACTIVE_PAGE_STORAGE_KEY);
+        const match = parsed.find((p) => p.id === savedActive) ?? parsed[0];
+        return { pages: parsed, activeId: match.id };
+      }
+    }
+  } catch {
+    // fallback to clean initial page
+  }
+  const first = createBlankPageRecord(1, 'Page 1');
+  return { pages: [first], activeId: first.id };
+}
+
+function formatShortTime(ts: number): string {
+  try {
+    return new Date(ts).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
 
 const CROP_PRESETS: Array<{ id: CropPreset; label: string }> = [
   { id: 'original', label: 'Full' },
@@ -112,12 +207,20 @@ const CROP_PRESETS: Array<{ id: CropPreset; label: string }> = [
   { id: '9:16', label: '9:16' },
 ];
 
-const SCALE_WIDTH_PRESETS = [
+const MOBILE_WIDTH_PRESETS = [
   { label: '92%', value: 92 },
   { label: '60%', value: 60 },
   { label: '46%', value: 46 },
   { label: '30%', value: 30 },
   { label: '22%', value: 22 },
+];
+
+const DESKTOP_WIDTH_PRESETS = [
+  { label: '96%', value: 96 },
+  { label: '48%', value: 48 },
+  { label: '31%', value: 31 },
+  { label: '23%', value: 23 },
+  { label: '16%', value: 16 },
 ];
 
 const EXPORT_PIXEL_PRESETS: Array<{ label: string; maxW: number | null }> = [
@@ -219,8 +322,18 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
 }) => {
   const localFileInputRef = useRef<HTMLInputElement | null>(null);
   const cropStageRef = useRef<HTMLDivElement | null>(null);
-  const mobile1CanvasRef = useRef<HTMLDivElement | null>(null);
+  const stageCanvasRef = useRef<HTMLDivElement | null>(null);
   const localObjectUrlsRef = useRef<string[]>([]);
+
+  const [initialBoot] = useState(() => loadInitialPagesState());
+  const [savedPages, setSavedPages] = useState<SavedPageRecord[]>(initialBoot.pages);
+  const [activePageId, setActivePageId] = useState<string>(initialBoot.activeId);
+  const [showHistoryModal, setShowHistoryModal] = useState<boolean>(false);
+  const [historySearch, setHistorySearch] = useState<string>('');
+  const [copiedPageId, setCopiedPageId] = useState<string | null>(null);
+
+  const initialActivePage =
+    initialBoot.pages.find((p) => p.id === initialBoot.activeId) ?? initialBoot.pages[0];
 
   const [localImages, setLocalImages] = useState<CatalogImageItem[]>([]);
   const [sourceFilter, setSourceFilter] = useState<string>('all');
@@ -230,22 +343,50 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
   const [showUrlInput, setShowUrlInput] = useState<boolean>(false);
   const [customUrlInput, setCustomUrlInput] = useState<string>('');
 
-  // Left workbench draft + Mobile 1 free-form canvas (automatically mirrored to Mobile 2!)
+  // Single Screen per Viewport ('mobile' or 'desktop') — 100% independent state
+  const [viewportMode, setViewportMode] = useState<ViewportMode>('mobile');
+  const [cleanPreview, setCleanPreview] = useState<boolean>(false);
+
+  // Left workbench draft
   const [draftBlock, setDraftBlock] = useState<MobileImageBlock | null>(null);
-  const [stageBlocks, setStageBlocks] = useState<MobileImageBlock[]>([]);
   const [editingSource, setEditingSource] = useState<EditingSource>('draft');
-  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
+
+  // Active Page Mobile & Desktop State
+  const [mobileBlocks, setMobileBlocks] = useState<MobileImageBlock[]>(
+    initialActivePage.mobileBlocks
+  );
+  const [selectedMobileId, setSelectedMobileId] = useState<string | null>(
+    initialActivePage.mobileBlocks[0]?.id ?? null
+  );
+  const [mobileConfig, setMobileConfig] = useState<MobilePageConfig>(
+    initialActivePage.mobileConfig
+  );
+
+  const [desktopBlocks, setDesktopBlocks] = useState<MobileImageBlock[]>(
+    initialActivePage.desktopBlocks
+  );
+  const [selectedDesktopId, setSelectedDesktopId] = useState<string | null>(
+    initialActivePage.desktopBlocks[0]?.id ?? null
+  );
+  const [desktopConfig, setDesktopConfig] = useState<MobilePageConfig>(
+    initialActivePage.desktopConfig
+  );
 
   const [studioTab, setStudioTab] = useState<StudioTab>('crop');
 
-  const [pageConfig, setPageConfig] = useState<MobilePageConfig>({
-    deviceWidth: 390,
-    pageBg: '#ffffff',
-    pagePadding: 14,
-    blockGap: 10,
-    showHeaderBar: false,
-    headerTitle: 'Mobile Page Preview',
-  });
+  // Active-mode aliases
+  const activeBlocks = viewportMode === 'desktop' ? desktopBlocks : mobileBlocks;
+  const setActiveBlocks = viewportMode === 'desktop' ? setDesktopBlocks : setMobileBlocks;
+  const activeConfig = viewportMode === 'desktop' ? desktopConfig : mobileConfig;
+  const setActiveConfig = viewportMode === 'desktop' ? setDesktopConfig : setMobileConfig;
+  const activeSelectedId = viewportMode === 'desktop' ? selectedDesktopId : selectedMobileId;
+  const setActiveSelectedId =
+    viewportMode === 'desktop' ? setSelectedDesktopId : setSelectedMobileId;
+
+  const activePage = useMemo(
+    () => savedPages.find((p) => p.id === activePageId) ?? savedPages[0],
+    [savedPages, activePageId]
+  );
 
   // Output check & GitHub save state
   const [checkedOutput, setCheckedOutput] = useState<RenderedImageOutput | null>(null);
@@ -259,10 +400,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
   const [isSavingToGitHub, setIsSavingToGitHub] = useState<boolean>(false);
   const [savedCdnNotice, setSavedCdnNotice] = useState<string | null>(null);
 
-  // Live Real-Mobile QR Preview + Auto GitHub HTML Sync
-  const [liveRoomId, setLiveRoomId] = useState<string>(
-    () => `pg-${Math.random().toString(36).slice(2, 8)}`
-  );
+  // Live QR Preview + Auto GitHub HTML Sync (unique per page slug!)
   const [serverLiveReady, setServerLiveReady] = useState<boolean>(true);
   const [showQrModal, setShowQrModal] = useState<boolean>(false);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
@@ -275,6 +413,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
   const ghSyncInFlightRef = useRef<boolean>(false);
   const ghPendingResyncRef = useRef<boolean>(false);
   const lastPushedHtmlRef = useRef<string>('');
+  const isSwitchingPageRef = useRef<boolean>(false);
 
   // Interactive crop drag state (Left Workbench)
   const [dragState, setDragState] = useState<{
@@ -284,10 +423,11 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     startCrop: CropRect;
   } | null>(null);
 
-  // Interactive Mobile 1 free-form transform state (move anywhere / resize 4 corners / rotate card)
+  // Interactive Canvas free-form transform state (move / resize corners / rotate card)
   const [stageTransform, setStageTransform] = useState<{
     mode: StageTransformMode;
     blockId: string;
+    targetViewport: ViewportMode;
     startX: number;
     startY: number;
     startWidthPct: number;
@@ -304,18 +444,130 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     horizontalPx: number | null;
   }>({ verticalPct: null, horizontalPx: null });
 
-  // Single live source of truth: Mobile 2 automatically mirrors Mobile 1 in real time
-  const mainBlocks = stageBlocks;
-
   const canvasHeightPx = useMemo(
-    () => computeFreeCanvasHeightPx(stageBlocks, pageConfig),
-    [stageBlocks, pageConfig]
+    () => computeFreeCanvasHeightPx(activeBlocks, activeConfig),
+    [activeBlocks, activeConfig]
   );
 
-  const sortedStageBlocks = useMemo(
-    () => [...stageBlocks].sort((a, b) => a.zIndex - b.zIndex),
-    [stageBlocks]
+  const sortedActiveBlocks = useMemo(
+    () => [...activeBlocks].sort((a, b) => a.zIndex - b.zIndex),
+    [activeBlocks]
   );
+
+  // Auto-persist active page changes into Saved Pages History (localStorage)
+  useEffect(() => {
+    if (isSwitchingPageRef.current) {
+      isSwitchingPageRef.current = false;
+      return;
+    }
+    setSavedPages((prev) =>
+      prev.map((pg) =>
+        pg.id === activePageId
+          ? {
+              ...pg,
+              mobileBlocks,
+              mobileConfig,
+              desktopBlocks,
+              desktopConfig,
+              updatedAt: Date.now(),
+            }
+          : pg
+      )
+    );
+  }, [activePageId, mobileBlocks, mobileConfig, desktopBlocks, desktopConfig]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PAGES_STORAGE_KEY, JSON.stringify(savedPages));
+      localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, activePageId);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [savedPages, activePageId]);
+
+  const buildPageLiveUrl = useCallback(
+    (slug: string): string => {
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const ghVal =
+        isUnlocked && owner && repo ? `${owner}/${repo}/${branch || 'main'}` : '';
+      const filePath = `live-page/${slug}/index.html`;
+      if (serverLiveReady) {
+        return ghVal
+          ? `${origin}/live/${slug}?gh=${encodeURIComponent(ghVal)}&p=${encodeURIComponent(filePath)}`
+          : `${origin}/live/${slug}`;
+      }
+      return ghVal
+        ? `${origin}/?live=${encodeURIComponent(slug)}&gh=${encodeURIComponent(ghVal)}&p=${encodeURIComponent(filePath)}`
+        : `${origin}/?live=${encodeURIComponent(slug)}`;
+    },
+    [serverLiveReady, isUnlocked, owner, repo, branch]
+  );
+
+  const liveMobileUrl = useMemo(
+    () => buildPageLiveUrl(activePage.slug),
+    [buildPageLiveUrl, activePage.slug]
+  );
+
+  const loadSavedPageIntoEditor = (pg: SavedPageRecord) => {
+    isSwitchingPageRef.current = true;
+    ghHtmlShaRef.current = null;
+    lastPushedHtmlRef.current = '';
+    setGhSyncStatus('idle');
+    setGhSyncUrl('');
+    setGhSyncError(null);
+
+    setActivePageId(pg.id);
+    setMobileBlocks(pg.mobileBlocks);
+    setMobileConfig(pg.mobileConfig);
+    setSelectedMobileId(pg.mobileBlocks[0]?.id ?? null);
+    setDesktopBlocks(pg.desktopBlocks);
+    setDesktopConfig(pg.desktopConfig);
+    setSelectedDesktopId(pg.desktopBlocks[0]?.id ?? null);
+    setEditingSource(
+      (viewportMode === 'desktop' ? pg.desktopBlocks.length : pg.mobileBlocks.length) > 0
+        ? 'stage'
+        : 'draft'
+    );
+    setShowHistoryModal(false);
+  };
+
+  const handleCreateNewPage = (customName?: string) => {
+    const nextNum = savedPages.length + 1;
+    const freshPage = createBlankPageRecord(nextNum, customName);
+    setSavedPages((prev) => [freshPage, ...prev]);
+    loadSavedPageIntoEditor(freshPage);
+    setDraftBlock(null);
+  };
+
+  const handleDuplicatePage = (pg: SavedPageRecord) => {
+    const copyName = `${pg.name} Copy`;
+    const cloned: SavedPageRecord = {
+      id: `page-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: copyName,
+      slug: makePageSlug(copyName),
+      mobileBlocks: pg.mobileBlocks.map((b) => ({ ...b, crop: { ...b.crop } })),
+      mobileConfig: { ...pg.mobileConfig },
+      desktopBlocks: pg.desktopBlocks.map((b) => ({ ...b, crop: { ...b.crop } })),
+      desktopConfig: { ...pg.desktopConfig },
+      updatedAt: Date.now(),
+    };
+    setSavedPages((prev) => [cloned, ...prev]);
+    loadSavedPageIntoEditor(cloned);
+  };
+
+  const handleDeleteSavedPage = (id: string) => {
+    if (savedPages.length <= 1) {
+      const fresh = createBlankPageRecord(1, 'Page 1');
+      setSavedPages([fresh]);
+      loadSavedPageIntoEditor(fresh);
+      return;
+    }
+    const remaining = savedPages.filter((p) => p.id !== id);
+    setSavedPages(remaining);
+    if (id === activePageId && remaining[0]) {
+      loadSavedPageIntoEditor(remaining[0]);
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -391,8 +643,11 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
   }, [catalogImages, sourceFilter, folderFilter, searchQuery]);
 
   const selectedStageBlock = useMemo(
-    () => stageBlocks.find((b) => b.id === selectedStageId) ?? stageBlocks[stageBlocks.length - 1] ?? null,
-    [stageBlocks, selectedStageId]
+    () =>
+      activeBlocks.find((b) => b.id === activeSelectedId) ??
+      activeBlocks[activeBlocks.length - 1] ??
+      null,
+    [activeBlocks, activeSelectedId]
   );
 
   const activeSource: EditingSource = useMemo(() => {
@@ -443,7 +698,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     if (activeSource === 'draft') {
       setDraftBlock((prev) => (prev ? updater(prev) : prev));
     } else {
-      setStageBlocks((prev) => prev.map((b) => (b.id === selectedBlock.id ? updater(b) : b)));
+      setActiveBlocks((prev) => prev.map((b) => (b.id === selectedBlock.id ? updater(b) : b)));
     }
   };
 
@@ -451,7 +706,8 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     target: 'draft' | 'stage',
     id: string,
     w: number,
-    h: number
+    h: number,
+    targetMode: ViewportMode = viewportMode
   ) => {
     if (target === 'draft') {
       setDraftBlock((prev) =>
@@ -459,7 +715,8 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
       );
       return;
     }
-    setStageBlocks((prev) =>
+    const setter = targetMode === 'desktop' ? setDesktopBlocks : setMobileBlocks;
+    setter((prev) =>
       prev.map((item) => (item.id === id ? { ...item, naturalWidth: w, naturalHeight: h } : item))
     );
   };
@@ -474,6 +731,9 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
       naturalWidth: item.width,
       naturalHeight: item.height,
     });
+    if (viewportMode === 'desktop') {
+      fresh.widthPercent = 31;
+    }
 
     if (insertMode === 'replace' && selectedBlock && activeSource === 'stage') {
       const merged: MobileImageBlock = {
@@ -489,7 +749,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
         frameBg: selectedBlock.frameBg,
         shadow: selectedBlock.shadow,
       };
-      setStageBlocks((prev) => prev.map((b) => (b.id === selectedBlock.id ? merged : b)));
+      setActiveBlocks((prev) => prev.map((b) => (b.id === selectedBlock.id ? merged : b)));
       return;
     }
 
@@ -498,77 +758,131 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
   };
 
   const getPadPercent = useCallback(
-    () => Number(((pageConfig.pagePadding / pageConfig.deviceWidth) * 100).toFixed(2)),
-    [pageConfig.pagePadding, pageConfig.deviceWidth]
+    (cfg: MobilePageConfig = activeConfig) =>
+      Number(((cfg.pagePadding / cfg.deviceWidth) * 100).toFixed(2)),
+    [activeConfig]
   );
 
   const getGapPercent = useCallback(
-    () => Number(((pageConfig.blockGap / pageConfig.deviceWidth) * 100).toFixed(2)),
-    [pageConfig.blockGap, pageConfig.deviceWidth]
+    (cfg: MobilePageConfig = activeConfig) =>
+      Number(((cfg.blockGap / cfg.deviceWidth) * 100).toFixed(2)),
+    [activeConfig]
   );
 
-  const handleSendCurrentPartToMobile1 = (placement: 'below' | 'beside' = 'below') => {
+  const handleSendCurrentPartToStage = (placement: 'below' | 'beside' = 'below') => {
     if (!selectedBlock) return;
-    const padPct = getPadPercent();
-    const gapPct = getGapPercent();
-    const headerBottom = pageConfig.showHeaderBar ? 42 : pageConfig.pagePadding;
+    setCleanPreview(false);
+    const padPct = getPadPercent(activeConfig);
+    const gapPct = getGapPercent(activeConfig);
+    const headerBottom = activeConfig.showHeaderBar ? 44 : activeConfig.pagePadding;
 
-    setStageBlocks((prev) => {
+    const initialW =
+      viewportMode === 'desktop' && selectedBlock.widthPercent > 75
+        ? 31
+        : selectedBlock.widthPercent;
+
+    setActiveBlocks((prev) => {
       const maxZ = prev.reduce((m, b) => Math.max(m, b.zIndex), 0);
-      const maxWidthAvail = Math.max(20, 100 - padPct * 2);
+      const maxWidthAvail = Math.max(15, 100 - padPct * 2);
 
       if (placement === 'beside' && prev.length > 0) {
-        const anchor =
-          prev.find((b) => b.id === selectedStageId) ?? prev[prev.length - 1];
+        const anchor = prev.find((b) => b.id === activeSelectedId) ?? prev[prev.length - 1];
         const anchorRight = anchor.xPercent + anchor.widthPercent;
         const nextX = Number((anchorRight + gapPct).toFixed(2));
         const spaceRemaining = 100 - padPct - nextX;
 
-        if (spaceRemaining >= 18) {
-          const fitWidth = Number(
-            Math.min(selectedBlock.widthPercent, spaceRemaining).toFixed(2)
-          );
+        if (spaceRemaining >= 12) {
+          const fitWidth = Number(Math.min(initialW, spaceRemaining).toFixed(2));
           const partCopy: MobileImageBlock = {
             ...selectedBlock,
             crop: { ...selectedBlock.crop },
-            id: `stg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            id: `${viewportMode === 'desktop' ? 'dsk' : 'mob'}-${Date.now()}-${Math.random()
+              .toString(36)
+              .slice(2, 7)}`,
             xPercent: nextX,
             yPx: anchor.yPx,
             widthPercent: fitWidth,
             zIndex: maxZ + 1,
           };
-          setSelectedStageId(partCopy.id);
+          setActiveSelectedId(partCopy.id);
           setEditingSource('stage');
           return [...prev, partCopy];
         }
       }
 
-      // Default 'below': place neatly below lowest existing card with pageConfig.blockGap
       const lowestBottom = prev.reduce((max, b) => {
-        const h = estimateBlockHeightPx(b, pageConfig.deviceWidth);
+        const h = estimateBlockHeightPx(b, activeConfig.deviceWidth);
         return Math.max(max, b.yPx + h);
       }, 0);
 
-      const widthPct = Math.min(selectedBlock.widthPercent, maxWidthAvail);
-      const nextX = Number(
-        Math.max(padPct, Math.min(100 - widthPct - padPct, (100 - widthPct) / 2)).toFixed(2)
-      );
+      const widthPct = Math.min(initialW, maxWidthAvail);
+      const nextX =
+        viewportMode === 'desktop' && prev.length === 0
+          ? padPct
+          : Number(
+              Math.max(padPct, Math.min(100 - widthPct - padPct, (100 - widthPct) / 2)).toFixed(2)
+            );
       const nextY =
-        prev.length === 0 ? headerBottom : Math.round(lowestBottom + pageConfig.blockGap);
+        prev.length === 0 ? headerBottom : Math.round(lowestBottom + activeConfig.blockGap);
 
       const partCopy: MobileImageBlock = {
         ...selectedBlock,
         crop: { ...selectedBlock.crop },
-        id: `stg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        id: `${viewportMode === 'desktop' ? 'dsk' : 'mob'}-${Date.now()}-${Math.random()
+          .toString(36)
+          .slice(2, 7)}`,
         xPercent: nextX,
         yPx: nextY,
         widthPercent: widthPct,
         zIndex: maxZ + 1,
       };
-      setSelectedStageId(partCopy.id);
+      setActiveSelectedId(partCopy.id);
       setEditingSource('stage');
       return [...prev, partCopy];
     });
+  };
+
+  const handleCopyLayoutFromOtherViewport = () => {
+    const sourceBlocks = viewportMode === 'desktop' ? mobileBlocks : desktopBlocks;
+    if (sourceBlocks.length === 0) return;
+
+    const targetCfg = activeConfig;
+    const padPct = getPadPercent(targetCfg);
+    const gapPct = getGapPercent(targetCfg);
+    let cursorX = padPct;
+    let cursorY = targetCfg.showHeaderBar ? 44 : targetCfg.pagePadding;
+    let rowMaxH = 0;
+
+    const mapped = sourceBlocks.map((src, idx) => {
+      const targetW =
+        viewportMode === 'desktop'
+          ? Math.min(48, Math.max(22, Number((src.widthPercent * 0.36).toFixed(1))))
+          : Math.min(92, Math.max(28, Number((src.widthPercent * 2.2).toFixed(1))));
+
+      if (cursorX > padPct && cursorX + targetW > 100 - padPct + 0.5) {
+        cursorX = padPct;
+        cursorY = Math.round(cursorY + rowMaxH + targetCfg.blockGap);
+        rowMaxH = 0;
+      }
+
+      const nextBlk: MobileImageBlock = {
+        ...src,
+        crop: { ...src.crop },
+        id: `${viewportMode === 'desktop' ? 'dsk' : 'mob'}-${Date.now()}-${idx}`,
+        widthPercent: targetW,
+        xPercent: Number(cursorX.toFixed(2)),
+        yPx: cursorY,
+        zIndex: idx + 1,
+      };
+      const h = estimateBlockHeightPx(nextBlk, targetCfg.deviceWidth);
+      if (h > rowMaxH) rowMaxH = h;
+      cursorX += targetW + gapPct;
+      return nextBlk;
+    });
+
+    setActiveBlocks(mapped);
+    setActiveSelectedId(mapped[0]?.id ?? null);
+    setEditingSource('stage');
   };
 
   const handleStartAnotherPartFromCurrent = () => {
@@ -582,20 +896,21 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
       naturalWidth: selectedBlock.naturalWidth,
       naturalHeight: selectedBlock.naturalHeight,
     });
+    if (viewportMode === 'desktop') {
+      freshDraft.widthPercent = 31;
+    }
     setDraftBlock(freshDraft);
     setEditingSource('draft');
     setStudioTab('crop');
   };
 
-  // Arrange all placed blocks left-to-right into clean rows using each block's width & custom gap
   const handleAutoArrangeRows = () => {
-    if (stageBlocks.length === 0) return;
-    const padPct = getPadPercent();
-    const gapPct = getGapPercent();
-    const startY = pageConfig.showHeaderBar ? 42 : pageConfig.pagePadding;
+    if (activeBlocks.length === 0) return;
+    const padPct = getPadPercent(activeConfig);
+    const gapPct = getGapPercent(activeConfig);
+    const startY = activeConfig.showHeaderBar ? 44 : activeConfig.pagePadding;
 
-    // Preserve visual reading order (top-to-bottom, left-to-right)
-    const ordered = [...stageBlocks].sort((a, b) =>
+    const ordered = [...activeBlocks].sort((a, b) =>
       Math.abs(a.yPx - b.yPx) <= 18 ? a.xPercent - b.xPercent : a.yPx - b.yPx
     );
 
@@ -608,7 +923,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
       const wPct = Math.min(blk.widthPercent, 100 - padPct * 2);
       if (cursorX > padPct && cursorX + wPct > 100 - padPct + 0.5) {
         cursorX = padPct;
-        cursorY = Math.round(cursorY + rowMaxH + pageConfig.blockGap);
+        cursorY = Math.round(cursorY + rowMaxH + activeConfig.blockGap);
         rowMaxH = 0;
       }
       const nextBlk: MobileImageBlock = {
@@ -618,19 +933,18 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
         widthPercent: Number(wPct.toFixed(2)),
       };
       updatedMap.set(blk.id, nextBlk);
-      const h = estimateBlockHeightPx(nextBlk, pageConfig.deviceWidth);
+      const h = estimateBlockHeightPx(nextBlk, activeConfig.deviceWidth);
       if (h > rowMaxH) rowMaxH = h;
       cursorX += wPct + gapPct;
     }
 
-    setStageBlocks((prev) => prev.map((b) => updatedMap.get(b.id) ?? b));
+    setActiveBlocks((prev) => prev.map((b) => updatedMap.get(b.id) ?? b));
   };
 
-  // Stack all blocks vertically centered using exact custom gap
   const handleStackBlocksWithGap = () => {
-    if (stageBlocks.length === 0) return;
-    const startY = pageConfig.showHeaderBar ? 42 : pageConfig.pagePadding;
-    const ordered = [...stageBlocks].sort((a, b) => a.yPx - b.yPx);
+    if (activeBlocks.length === 0) return;
+    const startY = activeConfig.showHeaderBar ? 44 : activeConfig.pagePadding;
+    const ordered = [...activeBlocks].sort((a, b) => a.yPx - b.yPx);
     let cursorY = startY;
 
     const updatedMap = new Map<string, MobileImageBlock>();
@@ -642,20 +956,20 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
         yPx: Math.round(cursorY),
       };
       updatedMap.set(blk.id, nextBlk);
-      cursorY += estimateBlockHeightPx(nextBlk, pageConfig.deviceWidth) + pageConfig.blockGap;
+      cursorY += estimateBlockHeightPx(nextBlk, activeConfig.deviceWidth) + activeConfig.blockGap;
     }
-    setStageBlocks((prev) => prev.map((b) => updatedMap.get(b.id) ?? b));
+    setActiveBlocks((prev) => prev.map((b) => updatedMap.get(b.id) ?? b));
   };
 
   const bringBlockToFront = (id: string) => {
-    setStageBlocks((prev) => {
+    setActiveBlocks((prev) => {
       const maxZ = prev.reduce((m, b) => Math.max(m, b.zIndex), 1);
       return prev.map((b) => (b.id === id ? { ...b, zIndex: maxZ + 1 } : b));
     });
   };
 
   const sendBlockToBack = (id: string) => {
-    setStageBlocks((prev) => {
+    setActiveBlocks((prev) => {
       const minZ = prev.reduce((m, b) => Math.min(m, b.zIndex), 1);
       const targetZ = minZ > 1 ? minZ - 1 : 1;
       if (minZ <= 1) {
@@ -667,21 +981,21 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
 
   const removeStageBlock = useCallback(
     (id: string) => {
-      setStageBlocks((prev) => {
+      setActiveBlocks((prev) => {
         const next = prev.filter((b) => b.id !== id);
-        if (selectedStageId === id) {
-          setSelectedStageId(next[next.length - 1]?.id ?? null);
+        if (activeSelectedId === id) {
+          setActiveSelectedId(next[next.length - 1]?.id ?? null);
         }
         return next;
       });
     },
-    [selectedStageId]
+    [activeSelectedId, setActiveBlocks, setActiveSelectedId]
   );
 
-  // Keyboard Delete / Backspace to remove selected Mobile 1 card when not typing inside an input
+  // Keyboard Delete / Backspace to remove selected card
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (activeSource !== 'stage' || !selectedStageBlock) return;
+      if (cleanPreview || activeSource !== 'stage' || !selectedStageBlock) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -699,7 +1013,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeSource, selectedStageBlock, removeStageBlock]);
+  }, [cleanPreview, activeSource, selectedStageBlock, removeStageBlock]);
 
   const handleAddLocalFiles = (files: FileList | File[]) => {
     const valid = Array.from(files).filter(
@@ -846,13 +1160,15 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     mode: StageTransformMode,
     blk: MobileImageBlock
   ) => {
+    if (cleanPreview) return;
     e.stopPropagation();
     e.preventDefault();
-    setSelectedStageId(blk.id);
+    setActiveSelectedId(blk.id);
     setEditingSource('stage');
 
-    const canvasRect = mobile1CanvasRef.current?.getBoundingClientRect();
-    const canvasWidthPx = canvasRect && canvasRect.width > 0 ? canvasRect.width : pageConfig.deviceWidth;
+    const canvasRect = stageCanvasRef.current?.getBoundingClientRect();
+    const canvasWidthPx =
+      canvasRect && canvasRect.width > 0 ? canvasRect.width : activeConfig.deviceWidth;
 
     const cardEl = e.currentTarget.closest('[data-stage-card]') as HTMLElement | null;
     const cardRect = cardEl?.getBoundingClientRect();
@@ -862,6 +1178,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     setStageTransform({
       mode,
       blockId: blk.id,
+      targetViewport: viewportMode,
       startX: e.clientX,
       startY: e.clientY,
       startWidthPct: blk.widthPercent,
@@ -873,25 +1190,29 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     });
   };
 
-  // Free-form Mobile 1 pointer drag (anywhere + overlap + magnetic snap guides), resize (10..100%), and rotate knob
+  // Free-form pointer drag / 4-corner resize / rotate for whichever viewport initiated it
   useEffect(() => {
     if (!stageTransform) return;
 
-    const scale = stageTransform.canvasWidthPx / pageConfig.deviceWidth;
-    const padPct = (pageConfig.pagePadding / pageConfig.deviceWidth) * 100;
-    const gapPct = (pageConfig.blockGap / pageConfig.deviceWidth) * 100;
-    const headerTop = pageConfig.showHeaderBar ? 42 : pageConfig.pagePadding;
+    const cfg = stageTransform.targetViewport === 'desktop' ? desktopConfig : mobileConfig;
+    const targetSetter =
+      stageTransform.targetViewport === 'desktop' ? setDesktopBlocks : setMobileBlocks;
+
+    const scale = stageTransform.canvasWidthPx / cfg.deviceWidth;
+    const padPct = (cfg.pagePadding / cfg.deviceWidth) * 100;
+    const gapPct = (cfg.blockGap / cfg.deviceWidth) * 100;
+    const headerTop = cfg.showHeaderBar ? 44 : cfg.pagePadding;
 
     const handlePointerMove = (e: PointerEvent) => {
       const dxPx = e.clientX - stageTransform.startX;
       const dyPx = e.clientY - stageTransform.startY;
       const dxPct = (dxPx / Math.max(120, stageTransform.canvasWidthPx)) * 100;
-      const dyRefPx = dyPx / Math.max(0.25, scale);
+      const dyRefPx = dyPx / Math.max(0.2, scale);
 
       let activeVGuide: number | null = null;
       let activeHGuide: number | null = null;
 
-      setStageBlocks((prev) => {
+      targetSetter((prev) => {
         const current = prev.find((b) => b.id === stageTransform.blockId);
         if (!current) return prev;
         const others = prev.filter((b) => b.id !== stageTransform.blockId);
@@ -899,11 +1220,10 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
         if (stageTransform.mode === 'move') {
           const maxLeft = Math.max(0, 100 - current.widthPercent);
           let nextX = Math.max(0, Math.min(maxLeft, stageTransform.startXPercent + dxPct));
-          let nextY = Math.max(0, Math.min(3500, stageTransform.startYPx + dyRefPx));
+          let nextY = Math.max(0, Math.min(4000, stageTransform.startYPx + dyRefPx));
 
           if (!e.shiftKey) {
-            // Magnetic X snapping (center, canvas padding edges, and other cards + custom gap)
-            const snapXPxThreshold = (7 / pageConfig.deviceWidth) * 100;
+            const snapXPctThreshold = (10 / cfg.deviceWidth) * 100;
             const centerTargetX = (100 - current.widthPercent) / 2;
             const rightPadTargetX = Math.max(0, 100 - padPct - current.widthPercent);
             const xCandidates: Array<{ x: number; guidePct: number }> = [
@@ -923,7 +1243,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
               });
             }
 
-            let bestXDist = snapXPxThreshold;
+            let bestXDist = snapXPctThreshold;
             for (const cand of xCandidates) {
               if (cand.x < 0 || cand.x > maxLeft) continue;
               const d = Math.abs(nextX - cand.x);
@@ -934,17 +1254,16 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
               }
             }
 
-            // Magnetic Y snapping (top padding, other tops for rows, other bottoms + custom gap)
-            const snapYPxThreshold = 7;
+            const snapYPxThreshold = cfg.deviceWidth >= 768 ? 10 : 7;
             const yCandidates: Array<{ y: number; guidePx: number }> = [
               { y: headerTop, guidePx: headerTop },
             ];
             for (const o of others) {
-              const oh = estimateBlockHeightPx(o, pageConfig.deviceWidth);
+              const oh = estimateBlockHeightPx(o, cfg.deviceWidth);
               yCandidates.push({ y: o.yPx, guidePx: o.yPx });
               yCandidates.push({
-                y: o.yPx + oh + pageConfig.blockGap,
-                guidePx: o.yPx + oh + pageConfig.blockGap,
+                y: o.yPx + oh + cfg.blockGap,
+                guidePx: o.yPx + oh + cfg.blockGap,
               });
             }
             let bestYDist = snapYPxThreshold;
@@ -986,26 +1305,27 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
           );
         }
 
+        const minWidthPct = cfg.deviceWidth >= 768 ? 6 : 10;
+
         if (stageTransform.mode === 'ne' || stageTransform.mode === 'se') {
-          const maxW = Math.max(10, 100 - stageTransform.startXPercent);
+          const maxW = Math.max(minWidthPct, 100 - stageTransform.startXPercent);
           const nextW = Number(
-            Math.max(10, Math.min(maxW, stageTransform.startWidthPct + dxPct)).toFixed(1)
+            Math.max(minWidthPct, Math.min(maxW, stageTransform.startWidthPct + dxPct)).toFixed(1)
           );
           return prev.map((blk) =>
             blk.id === stageTransform.blockId ? { ...blk, widthPercent: nextW } : blk
           );
         }
 
-        // 'nw' or 'sw': anchor right edge
         const rightEdge = Math.min(
           100,
           stageTransform.startXPercent + stageTransform.startWidthPct
         );
         const nextX = Math.max(
           0,
-          Math.min(rightEdge - 10, stageTransform.startXPercent + dxPct)
+          Math.min(rightEdge - minWidthPct, stageTransform.startXPercent + dxPct)
         );
-        const nextW = Number(Math.max(10, Math.min(100, rightEdge - nextX)).toFixed(1));
+        const nextW = Number(Math.max(minWidthPct, Math.min(100, rightEdge - nextX)).toFixed(1));
         return prev.map((blk) =>
           blk.id === stageTransform.blockId
             ? { ...blk, widthPercent: nextW, xPercent: Number(nextX.toFixed(2)) }
@@ -1026,13 +1346,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
     };
-  }, [
-    stageTransform,
-    pageConfig.deviceWidth,
-    pageConfig.pagePadding,
-    pageConfig.blockGap,
-    pageConfig.showHeaderBar,
-  ]);
+  }, [stageTransform, mobileConfig, desktopConfig]);
 
   const handleCheckOutputSize = async (): Promise<RenderedImageOutput | null> => {
     if (!selectedBlock) return null;
@@ -1099,67 +1413,68 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     }
   };
 
-  const handleDownloadMobilePagePng = async () => {
-    if (mainBlocks.length === 0) return;
+  const handleDownloadActivePng = async () => {
+    if (activeBlocks.length === 0) return;
     setIsExportingPage(true);
     setOutputError(null);
     try {
-      const blob = await renderMobilePageToPng(mainBlocks, pageConfig);
+      const blob = await renderMobilePageToPng(activeBlocks, activeConfig);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `mobile-page-${pageConfig.deviceWidth}px.png`;
+      a.download = `${sanitizeFileStem(activePage.name)}-${viewportMode}-${activeConfig.deviceWidth}px.png`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      setOutputError(err instanceof Error ? err.message : 'Unable to export mobile page PNG.');
+      setOutputError(err instanceof Error ? err.message : 'Unable to export PNG.');
     } finally {
       setIsExportingPage(false);
     }
   };
 
-  const handleCopyMobileHtml = async () => {
-    if (mainBlocks.length === 0) return;
-    const html = generateStandaloneMobileHtml(mainBlocks, pageConfig);
+  const totalCombinedBlocks = mobileBlocks.length + desktopBlocks.length;
+
+  const handleCopyResponsiveHtml = async () => {
+    if (totalCombinedBlocks === 0) return;
+    const html = generateStandaloneResponsiveHtml({
+      mobileBlocks,
+      mobileConfig,
+      desktopBlocks,
+      desktopConfig,
+    });
     await navigator.clipboard.writeText(html);
     setCopiedHtml(true);
     setTimeout(() => setCopiedHtml(false), 1800);
   };
 
-  const liveMobileUrl = useMemo(() => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const ghVal =
-      isUnlocked && owner && repo ? `${owner}/${repo}/${branch || 'main'}` : '';
-    if (serverLiveReady) {
-      return ghVal
-        ? `${origin}/live/${liveRoomId}?gh=${encodeURIComponent(ghVal)}`
-        : `${origin}/live/${liveRoomId}`;
-    }
-    return ghVal
-      ? `${origin}/?live=${encodeURIComponent(liveRoomId)}&gh=${encodeURIComponent(ghVal)}`
-      : `${origin}/?live=${encodeURIComponent(liveRoomId)}`;
-  }, [liveRoomId, serverLiveReady, isUnlocked, owner, repo, branch]);
-
-  const hasLocalOnlyMainImages = useMemo(
-    () => mainBlocks.some((b) => b.srcUrl.startsWith('blob:') || b.srcUrl.startsWith('data:')),
-    [mainBlocks]
+  const hasLocalOnlyImages = useMemo(
+    () =>
+      [...mobileBlocks, ...desktopBlocks].some(
+        (b) => b.srcUrl.startsWith('blob:') || b.srcUrl.startsWith('data:')
+      ),
+    [mobileBlocks, desktopBlocks]
   );
 
-  // Auto-sync live Mobile 2 state to server room immediately
+  // Sync active page to its OWN live room slug on server
   useEffect(() => {
     let cancelled = false;
-    const innerHtml = generateMobilePageHtml(mainBlocks, pageConfig);
+    const innerHtml = generateResponsivePageHtml({
+      mobileBlocks,
+      mobileConfig,
+      desktopBlocks,
+      desktopConfig,
+    });
     const pushRoom = async () => {
       try {
-        const res = await fetch(`/api/live-page/${encodeURIComponent(liveRoomId)}`, {
+        const res = await fetch(`/api/live-page/${encodeURIComponent(activePage.slug)}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             innerHtml,
-            pageBg: pageConfig.pageBg,
-            deviceWidth: pageConfig.deviceWidth,
-            count: mainBlocks.length,
-            title: pageConfig.headerTitle || 'Live Mobile View',
+            pageBg: activeConfig.pageBg,
+            deviceWidth: mobileConfig.deviceWidth,
+            count: totalCombinedBlocks,
+            title: activePage.name || 'Live Page',
           }),
         });
         const contentType = res.headers.get('content-type') || '';
@@ -1176,12 +1491,27 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [liveRoomId, mainBlocks, pageConfig]);
+  }, [
+    activePage.slug,
+    activePage.name,
+    mobileBlocks,
+    mobileConfig,
+    desktopBlocks,
+    desktopConfig,
+    activeConfig.pageBg,
+    totalCombinedBlocks,
+  ]);
 
+  // Push active page's OWN HTML file to live-page/<slug>/index.html on GitHub
   const syncGitHubHtmlNow = useCallback(
     async (force = false) => {
       if (!isUnlocked || !token || !owner || !repo) return;
-      const html = generateStandaloneMobileHtml(mainBlocks, pageConfig);
+      const html = generateStandaloneResponsiveHtml({
+        mobileBlocks,
+        mobileConfig,
+        desktopBlocks,
+        desktopConfig,
+      });
       if (!force && html === lastPushedHtmlRef.current) return;
 
       if (ghSyncInFlightRef.current) {
@@ -1192,6 +1522,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
       ghSyncInFlightRef.current = true;
       setGhSyncStatus('syncing');
       setGhSyncError(null);
+      const ghFilePath = `live-page/${activePage.slug}/index.html`;
 
       try {
         const res = await uploadTextFileToGitHub({
@@ -1199,13 +1530,13 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
           owner,
           repo,
           branch: branch || 'main',
-          fullPath: 'live-page/index.html',
+          fullPath: ghFilePath,
           contentText: html,
           knownSha: ghHtmlShaRef.current,
           commitMessage:
-            mainBlocks.length === 0
-              ? 'Init blank live-page/index.html via GitCDN Studio'
-              : `Auto-sync ${mainBlocks.length} mobile block(s) to live-page/index.html`,
+            totalCombinedBlocks === 0
+              ? `Init ${ghFilePath} (${activePage.name})`
+              : `Sync "${activePage.name}" (M:${mobileBlocks.length}, D:${desktopBlocks.length}) to ${ghFilePath}`,
         });
         ghHtmlShaRef.current = res.sha;
         lastPushedHtmlRef.current = html;
@@ -1222,21 +1553,46 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
         }
       }
     },
-    [isUnlocked, token, owner, repo, branch, mainBlocks, pageConfig]
+    [
+      isUnlocked,
+      token,
+      owner,
+      repo,
+      branch,
+      activePage.slug,
+      activePage.name,
+      mobileBlocks,
+      mobileConfig,
+      desktopBlocks,
+      desktopConfig,
+      totalCombinedBlocks,
+    ]
   );
 
-  // Auto-commit live HTML to GitHub whenever Mobile 1 -> Mobile 2 changes or QR modal opens
   useEffect(() => {
     if (!autoSyncGitHub || !isUnlocked || !token || !owner || !repo) return;
-    if (mainBlocks.length === 0 && !showQrModal) return;
+    if (totalCombinedBlocks === 0 && !showQrModal) return;
 
     const timer = window.setTimeout(() => {
       void syncGitHubHtmlNow(false);
     }, 850);
     return () => window.clearTimeout(timer);
-  }, [autoSyncGitHub, isUnlocked, token, owner, repo, mainBlocks, pageConfig, showQrModal, syncGitHubHtmlNow]);
+  }, [
+    autoSyncGitHub,
+    isUnlocked,
+    token,
+    owner,
+    repo,
+    activePage.slug,
+    mobileBlocks,
+    mobileConfig,
+    desktopBlocks,
+    desktopConfig,
+    totalCombinedBlocks,
+    showQrModal,
+    syncGitHubHtmlNow,
+  ]);
 
-  // Generate QR code image whenever QR modal opens or live URL updates
   useEffect(() => {
     if (!showQrModal || !liveMobileUrl) return;
     let active = true;
@@ -1256,6 +1612,15 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     };
   }, [showQrModal, liveMobileUrl]);
 
+  const filteredHistoryPages = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    const sorted = [...savedPages].sort((a, b) => b.updatedAt - a.updatedAt);
+    if (!q) return sorted;
+    return sorted.filter(
+      (pg) => pg.name.toLowerCase().includes(q) || pg.slug.toLowerCase().includes(q)
+    );
+  }, [savedPages, historySearch]);
+
   const selectedDims = selectedBlock ? getCroppedPixelDimensions(selectedBlock) : null;
   const stageSelectedRot = selectedBlock
     ? getRotatedDimensions(
@@ -1264,6 +1629,212 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
         selectedBlock.rotation
       )
     : null;
+
+  const widthPresets = viewportMode === 'desktop' ? DESKTOP_WIDTH_PRESETS : MOBILE_WIDTH_PRESETS;
+  const widthChoices: DeviceCanvasWidth[] =
+    viewportMode === 'desktop' ? [1024, 1280, 1440] : [360, 390, 430];
+
+  /** Single Interactive Canvas Surface (with optional Clean Preview toggle) */
+  const renderSingleCanvas = () => (
+    <div
+      style={{ backgroundColor: activeConfig.pageBg }}
+      className="flex-1 overflow-x-hidden overflow-y-auto"
+    >
+      <div
+        ref={stageCanvasRef}
+        onClick={() => setActiveSelectedId(null)}
+        style={{
+          backgroundColor: activeConfig.pageBg,
+          aspectRatio: `${activeConfig.deviceWidth} / ${canvasHeightPx}`,
+        }}
+        className="relative w-full select-none overflow-hidden"
+      >
+        {activeConfig.showHeaderBar && (
+          <div
+            style={{
+              paddingLeft: `${activeConfig.pagePadding}px`,
+              paddingRight: `${activeConfig.pagePadding}px`,
+            }}
+            className={`relative z-[999] flex h-[42px] items-center border-b text-xs font-semibold ${
+              activeConfig.pageBg === '#0f172a'
+                ? 'border-slate-800 text-white'
+                : 'border-slate-200 text-slate-900'
+            }`}
+          >
+            {activeConfig.headerTitle || activePage.name}
+          </div>
+        )}
+
+        {activeBlocks.length === 0 ? (
+          <div className="absolute inset-4 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300/80 p-5 text-center">
+            {viewportMode === 'desktop' ? (
+              <Monitor className="h-7 w-7 text-slate-400" />
+            ) : (
+              <Layers className="h-7 w-7 text-slate-400" />
+            )}
+            <div className="mt-2 text-xs font-semibold text-slate-700">
+              {viewportMode === 'desktop'
+                ? `${activePage.name} · Desktop Screen`
+                : `${activePage.name} · Mobile Screen`}
+            </div>
+            <p className="mt-1 max-w-xs text-[11px] text-slate-500">
+              Left se images bhejein. Kisi bhi image ko drag karke kahin bhi set karein, overlap karein, chhota-bada ya rotate karein.
+            </p>
+          </div>
+        ) : (
+          <>
+            {snapGuides.verticalPct !== null && !cleanPreview && (
+              <div
+                style={{ left: `${snapGuides.verticalPct}%` }}
+                className="pointer-events-none absolute top-0 bottom-0 z-[950] w-px bg-blue-500/80"
+              />
+            )}
+            {snapGuides.horizontalPx !== null && !cleanPreview && (
+              <div
+                style={{ top: `${(snapGuides.horizontalPx / canvasHeightPx) * 100}%` }}
+                className="pointer-events-none absolute right-0 left-0 z-[950] h-px bg-blue-500/80"
+              />
+            )}
+
+            {sortedActiveBlocks.map((blk) => {
+              const isActive =
+                !cleanPreview && activeSource === 'stage' && selectedStageBlock?.id === blk.id;
+              const isDraggingThis =
+                stageTransform?.blockId === blk.id &&
+                stageTransform?.targetViewport === viewportMode;
+              const topPct = (blk.yPx / canvasHeightPx) * 100;
+              const shadowClass =
+                blk.shadow === 'elevated'
+                  ? 'shadow-lg'
+                  : blk.shadow === 'soft'
+                    ? 'shadow-sm'
+                    : blk.shadow === 'border'
+                      ? 'border border-slate-300'
+                      : '';
+
+              return (
+                <div
+                  key={blk.id}
+                  data-stage-card={blk.id}
+                  onPointerDown={(e) => startStageTransform(e, 'move', blk)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!cleanPreview) {
+                      setActiveSelectedId(blk.id);
+                      setEditingSource('stage');
+                    }
+                  }}
+                  style={{
+                    position: 'absolute',
+                    left: `${blk.xPercent}%`,
+                    top: `${topPct}%`,
+                    width: `${blk.widthPercent}%`,
+                    zIndex: blk.zIndex,
+                    transform:
+                      blk.canvasRotation !== 0 ? `rotate(${blk.canvasRotation}deg)` : undefined,
+                    transformOrigin: 'center center',
+                    touchAction: 'none',
+                  }}
+                  className={`overflow-visible ${
+                    cleanPreview ? 'cursor-default' : 'cursor-move'
+                  } ${isDraggingThis ? '' : 'transition-[box-shadow]'}`}
+                >
+                  <div
+                    style={{
+                      padding: `${blk.padding}px`,
+                      backgroundColor: blk.frameBg,
+                      borderRadius: `${blk.borderRadius}px`,
+                    }}
+                    className={`overflow-hidden ${shadowClass} ${
+                      cleanPreview
+                        ? ''
+                        : isActive
+                          ? 'ring-2 ring-blue-600'
+                          : 'hover:ring-1 hover:ring-blue-400'
+                    }`}
+                  >
+                    <RenderedBlockImage
+                      block={blk}
+                      onMeasured={(w, h) =>
+                        updateBlockMeasuredSize('stage', blk.id, w, h, viewportMode)
+                      }
+                    />
+                    {blk.showCaption &&
+                      (blk.captionTitle || blk.captionSubtitle || blk.ctaLabel) && (
+                        <div className="px-1 pt-1.5 pb-0.5">
+                          {blk.captionTitle && (
+                            <div
+                              className={`text-[11px] font-semibold ${
+                                blk.frameBg === '#0f172a' || activeConfig.pageBg === '#0f172a'
+                                  ? 'text-white'
+                                  : 'text-slate-900'
+                              }`}
+                            >
+                              {blk.captionTitle}
+                            </div>
+                          )}
+                          {blk.captionSubtitle && (
+                            <div className="text-[10px] text-slate-500">
+                              {blk.captionSubtitle}
+                            </div>
+                          )}
+                          {blk.ctaLabel && (
+                            <span className="mt-1 inline-block rounded bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-white">
+                              {blk.ctaLabel}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                  </div>
+
+                  {isActive && (
+                    <>
+                      <div className="pointer-events-none absolute -top-5 left-1/2 z-30 flex -translate-x-1/2 flex-col items-center">
+                        <button
+                          type="button"
+                          title="Drag to rotate card (Shift for free angle)"
+                          onPointerDown={(e) => startStageTransform(e, 'rotate', blk)}
+                          style={{ touchAction: 'none' }}
+                          className="pointer-events-auto flex h-4 w-4 items-center justify-center rounded-full border border-white bg-blue-600 text-white shadow cursor-grab active:cursor-grabbing"
+                        >
+                          <RotateCw className="h-2.5 w-2.5" />
+                        </button>
+                      </div>
+
+                      {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+                        <div
+                          key={corner}
+                          title="Drag corner to shrink or enlarge"
+                          onPointerDown={(e) => startStageTransform(e, corner, blk)}
+                          style={{ touchAction: 'none' }}
+                          className={`absolute z-30 h-3 w-3 rounded-[2px] border-2 border-blue-600 bg-white shadow-sm ${
+                            corner === 'nw'
+                              ? '-top-1.5 -left-1.5 cursor-nwse-resize'
+                              : corner === 'ne'
+                                ? '-top-1.5 -right-1.5 cursor-nesw-resize'
+                                : corner === 'sw'
+                                  ? '-bottom-1.5 -left-1.5 cursor-nesw-resize'
+                                  : '-bottom-1.5 -right-1.5 cursor-nwse-resize'
+                          }`}
+                        />
+                      ))}
+
+                      {isDraggingThis && (
+                        <div className="pointer-events-none absolute -bottom-5 left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded bg-slate-950/90 px-1.5 py-0.5 font-mono text-[9px] font-medium text-white tabular-nums shadow">
+                          {Math.round(blk.xPercent)}%, {Math.round(blk.yPx)}px ·{' '}
+                          {Math.round(blk.widthPercent)}% · {blk.canvasRotation}°
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </>
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <div className="grid h-full grid-cols-1 gap-2.5 xl:grid-cols-12">
@@ -1448,7 +2019,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
               {filteredCatalog.map((item) => {
                 const isDrafting =
                   activeSource === 'draft' && draftBlock?.srcUrl === item.srcUrl;
-                const inCanvas = stageBlocks.some((b) => b.srcUrl === item.srcUrl);
+                const inActiveCanvas = activeBlocks.some((b) => b.srcUrl === item.srcUrl);
                 return (
                   <button
                     key={item.id}
@@ -1458,7 +2029,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                     className={`group relative flex flex-col overflow-hidden rounded-md border text-left transition-colors ${
                       isDrafting
                         ? 'border-blue-600 ring-1 ring-blue-600'
-                        : inCanvas
+                        : inActiveCanvas
                           ? 'border-emerald-500 bg-emerald-50/30 dark:border-emerald-500'
                           : 'border-slate-200 bg-white hover:border-slate-400 dark:border-slate-800 dark:bg-slate-950'
                     }`}
@@ -1500,9 +2071,11 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
               </div>
               <p className="max-w-xs text-[11px] text-slate-500 dark:text-slate-400">
                 Image ko crop/design karke{' '}
-                <strong className="text-slate-700 dark:text-slate-200">Mobile 1</strong> me bhejein.
-                Mobile 1 me kisi bhi image ko drag karke kahin bhi rakhein, chhota-bada karein ya overlap karein —{' '}
-                <strong className="text-slate-700 dark:text-slate-200">Mobile 2</strong> automatic live dikhayega.
+                <strong className="text-slate-700 dark:text-slate-200">
+                  {viewportMode === 'desktop' ? 'Desktop' : 'Mobile'}
+                </strong>{' '}
+                canvas me bhejein. Upar{' '}
+                <strong className="text-slate-700 dark:text-slate-200">History</strong> se aap alag-alag logon ke liye naye pages &amp; alag URLs bana aur edit kar sakte hain.
               </p>
             </div>
           ) : (
@@ -1515,10 +2088,16 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                       className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                         activeSource === 'draft'
                           ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                          : 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                          : viewportMode === 'desktop'
+                            ? 'bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300'
+                            : 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
                       }`}
                     >
-                      {activeSource === 'draft' ? 'Draft Part' : 'Canvas Layer'}
+                      {activeSource === 'draft'
+                        ? 'Draft Part'
+                        : viewportMode === 'desktop'
+                          ? 'Desktop Layer'
+                          : 'Mobile Layer'}
                     </span>
                     <span className="truncate font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
                       {selectedBlock.sourceName}
@@ -1947,7 +2526,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                       <div className="space-y-1.5">
                         <div className="flex justify-between text-[11px]">
                           <span className="font-medium text-slate-700 dark:text-slate-300">
-                            Card Width
+                            {viewportMode === 'desktop' ? 'Desktop Width' : 'Mobile Width'}
                           </span>
                           <span className="font-mono font-semibold text-blue-600 tabular-nums">
                             {Math.round(selectedBlock.widthPercent)}%
@@ -1955,7 +2534,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                         </div>
                         <input
                           type="range"
-                          min={10}
+                          min={6}
                           max={100}
                           value={Math.round(selectedBlock.widthPercent)}
                           onChange={(e) => {
@@ -1969,7 +2548,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                           className="h-1.5 w-full accent-blue-600"
                         />
                         <div className="flex flex-wrap gap-1">
-                          {SCALE_WIDTH_PRESETS.map((p) => (
+                          {widthPresets.map((p) => (
                             <button
                               key={p.value}
                               type="button"
@@ -2075,7 +2654,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                         <input
                           type="range"
                           min={0}
-                          max={Math.max(600, canvasHeightPx)}
+                          max={Math.max(700, canvasHeightPx)}
                           value={Math.round(selectedBlock.yPx)}
                           onChange={(e) => {
                             const val = Number(e.target.value);
@@ -2088,15 +2667,15 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                       <div>
                         <div className="flex justify-between">
                           <span className="text-slate-600 dark:text-slate-400">Image Gap</span>
-                          <span className="font-mono tabular-nums">{pageConfig.blockGap}px</span>
+                          <span className="font-mono tabular-nums">{activeConfig.blockGap}px</span>
                         </div>
                         <input
                           type="range"
                           min={0}
-                          max={48}
-                          value={pageConfig.blockGap}
+                          max={64}
+                          value={activeConfig.blockGap}
                           onChange={(e) =>
-                            setPageConfig((p) => ({ ...p, blockGap: Number(e.target.value) }))
+                            setActiveConfig((p) => ({ ...p, blockGap: Number(e.target.value) }))
                           }
                           className="mt-1 h-1.5 w-full accent-blue-600"
                         />
@@ -2466,16 +3045,20 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                   <>
                     <button
                       type="button"
-                      onClick={() => handleSendCurrentPartToMobile1('below')}
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                      onClick={() => handleSendCurrentPartToStage('below')}
+                      className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-white ${
+                        viewportMode === 'desktop'
+                          ? 'bg-violet-600 hover:bg-violet-700'
+                          : 'bg-blue-600 hover:bg-blue-700'
+                      }`}
                     >
                       <Send className="h-3.5 w-3.5" />
-                      Send to Mobile 1
+                      {viewportMode === 'desktop' ? 'Send to Desktop' : 'Send to Mobile'}
                     </button>
-                    {stageBlocks.length > 0 && (
+                    {activeBlocks.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => handleSendCurrentPartToMobile1('beside')}
+                        onClick={() => handleSendCurrentPartToStage('beside')}
                         title="Place beside selected image in the same row"
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                       >
@@ -2492,7 +3075,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-blue-600 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:bg-blue-950/50 dark:text-blue-300"
                     >
                       <Scissors className="h-3.5 w-3.5" />
-                      Crop Another Part From Image
+                      Crop Another Part
                     </button>
                     <button
                       type="button"
@@ -2511,558 +3094,520 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
         </section>
       </div>
 
-      {/* RIGHT PANE (7/12): FREE-FORM MOBILE 1 (EDIT) -> AUTO-SYNCED MOBILE 2 (READ-ONLY OUTPUT) */}
-      <div className="grid min-h-0 grid-cols-1 gap-2.5 md:grid-cols-2 xl:col-span-7">
-        {/* MOBILE 1: TRUE FREE-FORM DRAG, RESIZE, OVERLAP & ROTATE CANVAS */}
-        <section className="flex min-h-0 flex-col rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
-          {/* Compact Top Toolbar (Clean Header, Zero Floating Card Icons) */}
-          <div className="mb-2 flex min-h-[38px] shrink-0 flex-wrap items-center justify-between gap-1 border-b border-slate-100 pb-2 dark:border-slate-800">
-            <div className="flex items-center gap-1.5">
-              <Smartphone className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-              <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                Mobile 1
-              </span>
-              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                ({stageBlocks.length})
-              </span>
+      {/* RIGHT PANE (7/12): PAGES HISTORY + SINGLE MOBILE / SINGLE DESKTOP CANVAS */}
+      <div className="flex min-h-0 flex-col gap-2 xl:col-span-7">
+        {/* 1. PAGE MANAGER BAR: Active Page Name, History (N), + New Page, Unique URL & Mode Switcher */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900">
+          {/* Active Page Title + History + New Page */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              type="text"
+              aria-label="Current Page Name"
+              value={activePage.name}
+              onChange={(e) => {
+                const nextName = e.target.value;
+                setSavedPages((prev) =>
+                  prev.map((p) => (p.id === activePageId ? { ...p, name: nextName } : p))
+                );
+              }}
+              placeholder="Page Name"
+              className="w-32 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            />
 
-              {/* Custom Gap Input */}
-              <label
-                title="Gap between images (px)"
-                className="ml-1 inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-              >
-                <span>Gap</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={48}
-                  value={pageConfig.blockGap}
-                  onChange={(e) =>
-                    setPageConfig((p) => ({
-                      ...p,
-                      blockGap: Math.max(0, Math.min(48, Number(e.target.value) || 0)),
-                    }))
+            <button
+              type="button"
+              onClick={() => setShowHistoryModal(true)}
+              title="Open saved pages history (each page has its own URL)"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            >
+              <History className="h-3.5 w-3.5 text-blue-600" />
+              Pages ({savedPages.length})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleCreateNewPage()}
+              title="Create a brand-new blank page with its own unique URL"
+              className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-blue-600"
+            >
+              <FilePlus2 className="h-3.5 w-3.5" />
+              New Page
+            </button>
+          </div>
+
+          {/* Mobile / Desktop Mode Tabs + Actions */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setViewportMode('mobile');
+                  if (editingSource === 'stage') {
+                    setEditingSource(mobileBlocks.length > 0 ? 'stage' : 'draft');
                   }
-                  className="w-8 bg-transparent text-center font-mono text-[10px] font-semibold text-slate-900 focus:outline-none dark:text-slate-100"
-                />
-              </label>
+                }}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  viewportMode === 'mobile'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                }`}
+              >
+                <Smartphone className="h-3.5 w-3.5 text-blue-600" />
+                Mobile ({mobileBlocks.length})
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setViewportMode('desktop');
+                  if (editingSource === 'stage') {
+                    setEditingSource(desktopBlocks.length > 0 ? 'stage' : 'draft');
+                  }
+                }}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  viewportMode === 'desktop'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                }`}
+              >
+                <Monitor className="h-3.5 w-3.5 text-violet-600" />
+                Desktop ({desktopBlocks.length})
+              </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1">
-              {selectedStageBlock && (
-                <>
-                  <button
-                    type="button"
-                    title="Bring Forward (Overlay Top)"
-                    onClick={() => bringBlockToFront(selectedStageBlock.id)}
-                    className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                  >
-                    Front
-                  </button>
-                  <button
-                    type="button"
-                    title="Send Backward"
-                    onClick={() => sendBlockToBack(selectedStageBlock.id)}
-                    className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                  >
-                    Back
-                  </button>
-                  <button
-                    type="button"
-                    title="Remove selected image"
-                    onClick={() => removeStageBlock(selectedStageBlock.id)}
-                    className="rounded border border-red-200 bg-red-50 p-1 text-red-600 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(liveMobileUrl);
+                setCopiedPageId(activePage.id);
+                setTimeout(() => setCopiedPageId(null), 1600);
+              }}
+              title="Copy this page's own unique live URL"
+              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              {copiedPageId === activePage.id ? (
+                <Check className="h-3 w-3 text-emerald-600" />
+              ) : (
+                <Link2 className="h-3 w-3 text-blue-600" />
               )}
+              {copiedPageId === activePage.id ? 'Copied URL' : 'Copy URL'}
+            </button>
 
-              {stageBlocks.length > 1 && (
-                <>
-                  <button
-                    type="button"
-                    title="Auto-pack small images side by side into multi-image rows with exact Gap"
-                    onClick={handleAutoArrangeRows}
-                    className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                  >
-                    <LayoutGrid className="h-3 w-3" />
-                    Rows
-                  </button>
-                  <button
-                    type="button"
-                    title="Stack all images vertically with exact Gap"
-                    onClick={handleStackBlocksWithGap}
-                    className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                  >
-                    <Rows3 className="h-3 w-3" />
-                    Stack
-                  </button>
-                </>
+            <button
+              type="button"
+              onClick={() => setShowQrModal(true)}
+              title="Show QR code & live URL for this page"
+              className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-semibold ${
+                showQrModal || ghSyncStatus === 'synced'
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : 'border-emerald-600/50 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300'
+              }`}
+            >
+              <QrCode className="h-3 w-3" />
+              QR Live
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyResponsiveHtml()}
+              disabled={totalCombinedBlocks === 0}
+              title="Copy combined Mobile + Desktop HTML for this page"
+              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              {copiedHtml ? (
+                <Check className="h-3 w-3 text-emerald-600" />
+              ) : (
+                <Code2 className="h-3 w-3" />
               )}
+              {copiedHtml ? 'Copied' : 'HTML'}
+            </button>
+          </div>
+        </div>
 
-              {stageBlocks.length > 0 && (
+        {/* 2. COMPACT CANVAS CONTROLS BAR (Width, BG, Gap, Layering, Rows/Stack, Preview, PNG) */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex items-center gap-0.5">
+              {widthChoices.map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  onClick={() => setActiveConfig((p) => ({ ...p, deviceWidth: w }))}
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                    activeConfig.deviceWidth === w
+                      ? 'bg-slate-900 text-white dark:bg-blue-600'
+                      : 'border border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400'
+                  }`}
+                >
+                  {w}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-0.5 px-1">
+              {['#ffffff', '#f8fafc', '#fefce8', '#0f172a'].map((bg) => (
+                <button
+                  key={bg}
+                  type="button"
+                  aria-label={`Set canvas background ${bg}`}
+                  onClick={() => setActiveConfig((p) => ({ ...p, pageBg: bg }))}
+                  style={{ backgroundColor: bg }}
+                  className={`h-3.5 w-3.5 rounded-xs border ${
+                    activeConfig.pageBg === bg
+                      ? 'border-blue-600 ring-1 ring-blue-600'
+                      : 'border-slate-300 dark:border-slate-600'
+                  }`}
+                />
+              ))}
+            </div>
+
+            <label
+              title="Gap between images (px)"
+              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+            >
+              <span>Gap</span>
+              <input
+                type="number"
+                min={0}
+                max={64}
+                value={activeConfig.blockGap}
+                onChange={(e) =>
+                  setActiveConfig((p) => ({
+                    ...p,
+                    blockGap: Math.max(0, Math.min(64, Number(e.target.value) || 0)),
+                  }))
+                }
+                className="w-8 bg-transparent text-center font-mono text-[10px] font-semibold text-slate-900 focus:outline-none dark:text-slate-100"
+              />
+            </label>
+
+            {viewportMode === 'desktop' && mobileBlocks.length > 0 && (
+              <button
+                type="button"
+                onClick={handleCopyLayoutFromOtherViewport}
+                title="Copy images from Mobile into Desktop"
+                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <Copy className="h-3 w-3 text-blue-600" />
+                From Mobile
+              </button>
+            )}
+            {viewportMode === 'mobile' && desktopBlocks.length > 0 && (
+              <button
+                type="button"
+                onClick={handleCopyLayoutFromOtherViewport}
+                title="Copy images from Desktop into Mobile"
+                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <Copy className="h-3 w-3 text-violet-600" />
+                From Desktop
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            {selectedStageBlock && !cleanPreview && (
+              <>
+                <button
+                  type="button"
+                  title="Bring Forward (Overlay Top)"
+                  onClick={() => bringBlockToFront(selectedStageBlock.id)}
+                  className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  Front
+                </button>
+                <button
+                  type="button"
+                  title="Send Backward"
+                  onClick={() => sendBlockToBack(selectedStageBlock.id)}
+                  className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  title="Remove selected image"
+                  onClick={() => removeStageBlock(selectedStageBlock.id)}
+                  className="rounded border border-red-200 bg-red-50 p-1 text-red-600 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </>
+            )}
+
+            {activeBlocks.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  title="Auto-arrange images side by side into rows with exact Gap"
+                  onClick={handleAutoArrangeRows}
+                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  <LayoutGrid className="h-3 w-3" />
+                  Rows
+                </button>
+                <button
+                  type="button"
+                  title="Stack images vertically with exact Gap"
+                  onClick={handleStackBlocksWithGap}
+                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  <Rows3 className="h-3 w-3" />
+                  Stack
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setCleanPreview((p) => !p)}
+              title="Toggle clean output preview without selection outlines"
+              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                cleanPreview
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+              }`}
+            >
+              {cleanPreview ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+              {cleanPreview ? 'Edit Mode' : 'Preview'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleDownloadActivePng()}
+              disabled={activeBlocks.length === 0 || isExportingPage}
+              title={`Download ${viewportMode} PNG`}
+              className="inline-flex items-center gap-1 rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-blue-600"
+            >
+              {isExportingPage ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Download className="h-3 w-3" />
+              )}
+              PNG
+            </button>
+
+            {activeBlocks.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveBlocks([]);
+                  setActiveSelectedId(null);
+                }}
+                title={`Clear ${viewportMode} screen`}
+                className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 3. SINGLE CANVAS AREA (1 Phone for Mobile OR 1 Browser Frame for Desktop) */}
+        {viewportMode === 'mobile' ? (
+          <section className="flex min-h-0 flex-1 flex-col rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex min-h-0 flex-1 items-stretch justify-center overflow-hidden">
+              <div
+                style={{ maxWidth: `${mobileConfig.deviceWidth}px` }}
+                className="flex h-full min-h-[520px] w-full flex-col overflow-hidden rounded-[32px] border-[6px] border-slate-900 bg-slate-900 shadow-lg dark:border-slate-700"
+              >
+                <div className="flex h-7 shrink-0 items-center justify-between bg-slate-900 px-5 text-[10px] font-medium text-slate-200">
+                  <span className="font-mono truncate max-w-[110px]">
+                    {cleanPreview ? 'Preview' : activePage.name}
+                  </span>
+                  <div className="h-2.5 w-16 rounded-full bg-slate-950" />
+                  <span className="font-mono tabular-nums">{mobileConfig.deviceWidth}w</span>
+                </div>
+
+                {renderSingleCanvas()}
+
+                <div className="flex h-4 shrink-0 items-center justify-center bg-slate-900">
+                  <div className="h-1 w-20 rounded-full bg-slate-700" />
+                </div>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex h-8 shrink-0 items-center justify-between border-b border-slate-200 bg-slate-100 px-3 dark:border-slate-800 dark:bg-slate-950">
+              <div className="flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-red-400" />
+                <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                <span className="ml-2 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                  {activePage.name}
+                </span>
+              </div>
+              <div className="max-w-[55%] truncate rounded bg-white px-3 py-0.5 font-mono text-[10px] text-slate-500 shadow-2xs dark:bg-slate-900 dark:text-slate-400">
+                {liveMobileUrl}
+              </div>
+              <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                {desktopConfig.deviceWidth}px · {desktopBlocks.length} layer{desktopBlocks.length === 1 ? '' : 's'}
+              </span>
+            </div>
+
+            {renderSingleCanvas()}
+          </section>
+        )}
+      </div>
+
+      {/* SAVED PAGES HISTORY MODAL (Multiple Pages + Individual Unique URLs + Instant Load) */}
+      {showHistoryModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          onClick={() => setShowHistoryModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
+              <div>
+                <div className="flex items-center gap-2">
+                  <History className="h-4 w-4 text-blue-600" />
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Saved Pages History ({savedPages.length})
+                  </h3>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Har page ka apna alag URL hota hai. Kisi bhi page par click karke turant load, edit ya uska link share karein.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
-                    setStageBlocks([]);
-                    setSelectedStageId(null);
+                    handleCreateNewPage();
+                    setShowHistoryModal(false);
                   }}
-                  title="Clear Mobile 1 & Mobile 2"
-                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
+                  className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-blue-600"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <FilePlus2 className="h-3.5 w-3.5" />
+                  New Page
                 </button>
-              )}
-            </div>
-          </div>
-
-          {/* Identical Full-Height Mobile 1 Shell */}
-          <div className="flex min-h-0 flex-1 items-stretch justify-center overflow-hidden">
-            <div
-              style={{ maxWidth: `${pageConfig.deviceWidth}px` }}
-              className="flex h-full min-h-[520px] w-full flex-col overflow-hidden rounded-[30px] border-[6px] border-slate-900 bg-slate-900 shadow-lg dark:border-slate-700"
-            >
-              {/* Identical Status Bar */}
-              <div className="flex h-7 shrink-0 items-center justify-between bg-slate-900 px-5 text-[10px] font-medium text-slate-200">
-                <span className="font-mono">Mobile 1 · Edit</span>
-                <div className="h-2.5 w-16 rounded-full bg-slate-950" />
-                <span className="font-mono tabular-nums">{pageConfig.deviceWidth}w</span>
-              </div>
-
-              {/* Scrollable Free-Form Mobile Canvas Viewport */}
-              <div
-                style={{ backgroundColor: pageConfig.pageBg }}
-                className="flex-1 overflow-x-hidden overflow-y-auto"
-              >
-                <div
-                  ref={mobile1CanvasRef}
-                  onClick={() => setSelectedStageId(null)}
-                  style={{
-                    backgroundColor: pageConfig.pageBg,
-                    aspectRatio: `${pageConfig.deviceWidth} / ${canvasHeightPx}`,
-                  }}
-                  className="relative w-full select-none overflow-hidden"
+                <button
+                  type="button"
+                  onClick={() => setShowHistoryModal(false)}
+                  aria-label="Close history modal"
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
                 >
-                  {pageConfig.showHeaderBar && (
-                    <div
-                      style={{
-                        paddingLeft: `${pageConfig.pagePadding}px`,
-                        paddingRight: `${pageConfig.pagePadding}px`,
-                      }}
-                      className={`relative z-[999] flex h-[40px] items-center border-b text-xs font-semibold ${
-                        pageConfig.pageBg === '#0f172a'
-                          ? 'border-slate-800 text-white'
-                          : 'border-slate-200 text-slate-900'
-                      }`}
-                    >
-                      {pageConfig.headerTitle || 'Mobile Page Preview'}
-                    </div>
-                  )}
-
-                  {stageBlocks.length === 0 ? (
-                    <div className="absolute inset-4 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300/80 p-5 text-center">
-                      <Layers className="h-7 w-7 text-slate-400" />
-                      <div className="mt-2 text-xs font-semibold text-slate-700">
-                        Free Mobile Canvas
-                      </div>
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        Left se images bhejein. Har image ko freely kahin bhi drag, overlap, resize ya rotate karein — Mobile 2 me automatic live dikhega.
-                      </p>
-                    </div>
-                  ) : (
-                    <>
-                      {/* Magnetic Alignment Guides (only during active drag) */}
-                      {snapGuides.verticalPct !== null && (
-                        <div
-                          style={{ left: `${snapGuides.verticalPct}%` }}
-                          className="pointer-events-none absolute top-0 bottom-0 z-[950] w-px bg-blue-500/80"
-                        />
-                      )}
-                      {snapGuides.horizontalPx !== null && (
-                        <div
-                          style={{ top: `${(snapGuides.horizontalPx / canvasHeightPx) * 100}%` }}
-                          className="pointer-events-none absolute right-0 left-0 z-[950] h-px bg-blue-500/80"
-                        />
-                      )}
-
-                      {sortedStageBlocks.map((blk) => {
-                        const isActive =
-                          activeSource === 'stage' && selectedStageBlock?.id === blk.id;
-                        const isDraggingThis = stageTransform?.blockId === blk.id;
-                        const topPct = (blk.yPx / canvasHeightPx) * 100;
-                        const shadowClass =
-                          blk.shadow === 'elevated'
-                            ? 'shadow-lg'
-                            : blk.shadow === 'soft'
-                              ? 'shadow-sm'
-                              : blk.shadow === 'border'
-                                ? 'border border-slate-300'
-                                : '';
-
-                        return (
-                          <div
-                            key={blk.id}
-                            data-stage-card={blk.id}
-                            onPointerDown={(e) => startStageTransform(e, 'move', blk)}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedStageId(blk.id);
-                              setEditingSource('stage');
-                            }}
-                            style={{
-                              position: 'absolute',
-                              left: `${blk.xPercent}%`,
-                              top: `${topPct}%`,
-                              width: `${blk.widthPercent}%`,
-                              zIndex: blk.zIndex,
-                              transform:
-                                blk.canvasRotation !== 0
-                                  ? `rotate(${blk.canvasRotation}deg)`
-                                  : undefined,
-                              transformOrigin: 'center center',
-                              touchAction: 'none',
-                            }}
-                            className={`overflow-visible cursor-move ${
-                              isDraggingThis ? '' : 'transition-[box-shadow]'
-                            }`}
-                          >
-                            {/* Clean Image Card Surface */}
-                            <div
-                              style={{
-                                padding: `${blk.padding}px`,
-                                backgroundColor: blk.frameBg,
-                                borderRadius: `${blk.borderRadius}px`,
-                              }}
-                              className={`overflow-hidden ${shadowClass} ${
-                                isActive
-                                  ? 'ring-2 ring-blue-600'
-                                  : 'hover:ring-1 hover:ring-blue-400'
-                              }`}
-                            >
-                              <RenderedBlockImage
-                                block={blk}
-                                onMeasured={(w, h) => updateBlockMeasuredSize('stage', blk.id, w, h)}
-                              />
-                              {blk.showCaption &&
-                                (blk.captionTitle || blk.captionSubtitle || blk.ctaLabel) && (
-                                  <div className="px-1 pt-1.5 pb-0.5">
-                                    {blk.captionTitle && (
-                                      <div
-                                        className={`text-[11px] font-semibold ${
-                                          blk.frameBg === '#0f172a' || pageConfig.pageBg === '#0f172a'
-                                            ? 'text-white'
-                                            : 'text-slate-900'
-                                        }`}
-                                      >
-                                        {blk.captionTitle}
-                                      </div>
-                                    )}
-                                    {blk.captionSubtitle && (
-                                      <div className="text-[10px] text-slate-500">
-                                        {blk.captionSubtitle}
-                                      </div>
-                                    )}
-                                    {blk.ctaLabel && (
-                                      <span className="mt-1 inline-block rounded bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-white">
-                                        {blk.ctaLabel}
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
-                            </div>
-
-                            {/* Pure Minimalist Transform Handles Only (No Card Icon Bars) */}
-                            {isActive && (
-                              <>
-                                {/* Top Circular Rotation Knob */}
-                                <div className="pointer-events-none absolute -top-5 left-1/2 z-30 flex -translate-x-1/2 flex-col items-center">
-                                  <button
-                                    type="button"
-                                    title="Drag to rotate card (Shift for free angle)"
-                                    onPointerDown={(e) => startStageTransform(e, 'rotate', blk)}
-                                    style={{ touchAction: 'none' }}
-                                    className="pointer-events-auto flex h-4 w-4 items-center justify-center rounded-full border border-white bg-blue-600 text-white shadow cursor-grab active:cursor-grabbing"
-                                  >
-                                    <RotateCw className="h-2.5 w-2.5" />
-                                  </button>
-                                </div>
-
-                                {/* 4 Corner Resize Squares */}
-                                {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
-                                  <div
-                                    key={corner}
-                                    title="Drag corner to shrink or enlarge"
-                                    onPointerDown={(e) => startStageTransform(e, corner, blk)}
-                                    style={{ touchAction: 'none' }}
-                                    className={`absolute z-30 h-3 w-3 rounded-[2px] border-2 border-blue-600 bg-white shadow-sm ${
-                                      corner === 'nw'
-                                        ? '-top-1.5 -left-1.5 cursor-nwse-resize'
-                                        : corner === 'ne'
-                                          ? '-top-1.5 -right-1.5 cursor-nesw-resize'
-                                          : corner === 'sw'
-                                            ? '-bottom-1.5 -left-1.5 cursor-nesw-resize'
-                                            : '-bottom-1.5 -right-1.5 cursor-nwse-resize'
-                                    }`}
-                                  />
-                                ))}
-
-                                {/* Live Coordinate Tooltip ONLY While Actively Dragging/Resizing/Rotating */}
-                                {isDraggingThis && (
-                                  <div className="pointer-events-none absolute -bottom-5 left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded bg-slate-950/90 px-1.5 py-0.5 font-mono text-[9px] font-medium text-white tabular-nums shadow">
-                                    {Math.round(blk.xPercent)}%, {Math.round(blk.yPx)}px · {Math.round(blk.widthPercent)}% · {blk.canvasRotation}°
-                                  </div>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* Identical Home Bar */}
-              <div className="flex h-4 shrink-0 items-center justify-center bg-slate-900">
-                <div className="h-1 w-20 rounded-full bg-slate-700" />
+                  <X className="h-4 w-4" />
+                </button>
               </div>
             </div>
-          </div>
-        </section>
 
-        {/* MOBILE 2: AUTO-MIRRORED FINAL READ-ONLY OUTPUT */}
-        <section className="flex min-h-0 flex-col rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
-          {/* Compact Top Header Bar */}
-          <div className="mb-2 flex min-h-[38px] shrink-0 flex-wrap items-center justify-between gap-1 border-b border-slate-100 pb-2 dark:border-slate-800">
-            <div className="flex items-center gap-1.5">
-              <Smartphone className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                Mobile 2 · Live
-              </span>
-              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                ({mainBlocks.length})
-              </span>
+            <div className="relative my-3">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                placeholder="Search saved pages by name or slug..."
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </div>
 
-              <div className="ml-1 flex items-center gap-0.5">
-                {([360, 390, 430] as const).map((w) => (
-                  <button
-                    key={w}
-                    type="button"
-                    onClick={() => setPageConfig((p) => ({ ...p, deviceWidth: w }))}
-                    className={`rounded px-1 py-0.5 font-mono text-[9px] ${
-                      pageConfig.deviceWidth === w
-                        ? 'bg-slate-900 text-white dark:bg-blue-600'
-                        : 'border border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400'
+            <div className="flex-1 space-y-2 overflow-y-auto pr-1">
+              {filteredHistoryPages.map((pg) => {
+                const pageUrl = buildPageLiveUrl(pg.slug);
+                const isCurrent = pg.id === activePageId;
+                return (
+                  <div
+                    key={pg.id}
+                    onClick={() => loadSavedPageIntoEditor(pg)}
+                    className={`group cursor-pointer rounded-xl border p-3 transition-colors ${
+                      isCurrent
+                        ? 'border-blue-600 bg-blue-50/40 dark:border-blue-500 dark:bg-blue-950/20'
+                        : 'border-slate-200 bg-white hover:border-slate-400 dark:border-slate-800 dark:bg-slate-950'
                     }`}
                   >
-                    {w}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1">
-              {/* Screen Background Swatches */}
-              <div className="flex items-center gap-0.5 pr-1">
-                {['#ffffff', '#f8fafc', '#fefce8', '#0f172a'].map((bg) => (
-                  <button
-                    key={bg}
-                    type="button"
-                    aria-label={`Set Mobile background ${bg}`}
-                    onClick={() => setPageConfig((p) => ({ ...p, pageBg: bg }))}
-                    style={{ backgroundColor: bg }}
-                    className={`h-3.5 w-3.5 rounded-xs border ${
-                      pageConfig.pageBg === bg
-                        ? 'border-blue-600 ring-1 ring-blue-600'
-                        : 'border-slate-300 dark:border-slate-600'
-                    }`}
-                  />
-                ))}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void handleDownloadMobilePagePng()}
-                disabled={mainBlocks.length === 0 || isExportingPage}
-                title="Download Mobile 2 PNG"
-                className="inline-flex items-center gap-0.5 rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-blue-600"
-              >
-                {isExportingPage ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Download className="h-3 w-3" />
-                )}
-                PNG
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowQrModal(true)}
-                title="Scan QR to view real mobile live preview (auto-updates live)"
-                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                  showQrModal || ghSyncStatus === 'synced'
-                    ? 'border-emerald-600 bg-emerald-600 text-white'
-                    : 'border-emerald-600/50 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300'
-                }`}
-              >
-                <QrCode className="h-3 w-3" />
-                QR Live
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleCopyMobileHtml()}
-                disabled={mainBlocks.length === 0}
-                title="Copy Full Responsive Mobile HTML"
-                className="inline-flex items-center gap-0.5 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              >
-                {copiedHtml ? (
-                  <Check className="h-3 w-3 text-emerald-600" />
-                ) : (
-                  <Code2 className="h-3 w-3" />
-                )}
-                {copiedHtml ? 'Copied' : 'HTML'}
-              </button>
-            </div>
-          </div>
-
-          {/* Identical Full-Height Mobile 2 Read-Only Shell */}
-          <div className="flex min-h-0 flex-1 items-stretch justify-center overflow-hidden">
-            <div
-              style={{ maxWidth: `${pageConfig.deviceWidth}px` }}
-              className="flex h-full min-h-[520px] w-full flex-col overflow-hidden rounded-[30px] border-[6px] border-slate-900 bg-slate-900 shadow-lg dark:border-slate-700"
-            >
-              {/* Identical Status Bar */}
-              <div className="flex h-7 shrink-0 items-center justify-between bg-slate-900 px-5 text-[10px] font-medium text-slate-200">
-                <span className="font-mono">9:41</span>
-                <div className="h-2.5 w-16 rounded-full bg-slate-950" />
-                <span className="font-mono tabular-nums">{pageConfig.deviceWidth}w</span>
-              </div>
-
-              {/* Read-Only Auto-Mirrored Free Canvas Output */}
-              <div
-                style={{ backgroundColor: pageConfig.pageBg }}
-                className="flex-1 overflow-x-hidden overflow-y-auto"
-              >
-                <div
-                  style={{
-                    backgroundColor: pageConfig.pageBg,
-                    aspectRatio: `${pageConfig.deviceWidth} / ${canvasHeightPx}`,
-                  }}
-                  className="relative w-full overflow-hidden"
-                >
-                  {pageConfig.showHeaderBar && (
-                    <div
-                      style={{
-                        paddingLeft: `${pageConfig.pagePadding}px`,
-                        paddingRight: `${pageConfig.pagePadding}px`,
-                      }}
-                      className={`relative z-[999] flex h-[40px] items-center border-b text-xs font-semibold ${
-                        pageConfig.pageBg === '#0f172a'
-                          ? 'border-slate-800 text-white'
-                          : 'border-slate-200 text-slate-900'
-                      }`}
-                    >
-                      {pageConfig.headerTitle || 'Mobile Page Preview'}
-                    </div>
-                  )}
-
-                  {mainBlocks.length === 0 ? (
-                    <div className="absolute inset-4 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300/80 p-5 text-center">
-                      <Smartphone className="h-7 w-7 text-slate-400" />
-                      <div
-                        className={`mt-2 text-xs font-semibold ${
-                          pageConfig.pageBg === '#0f172a' ? 'text-slate-200' : 'text-slate-800'
-                        }`}
-                      >
-                        Mobile 2 · Live Output
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 flex items-center gap-2">
+                        <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {pg.name}
+                        </span>
+                        {isCurrent && (
+                          <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-semibold text-white">
+                            Active
+                          </span>
+                        )}
+                        <span className="font-mono text-[10px] text-slate-500">
+                          M:{pg.mobileBlocks.length} · D:{pg.desktopBlocks.length}
+                        </span>
                       </div>
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        Mobile 1 me jo bhi set, drag, resize ya overlap karenge, exact clean output yahan live dikhega.
-                      </p>
+                      <span className="text-[10px] text-slate-400">
+                        {formatShortTime(pg.updatedAt)}
+                      </span>
                     </div>
-                  ) : (
-                    sortedStageBlocks.map((blk) => {
-                      const topPct = (blk.yPx / canvasHeightPx) * 100;
-                      const shadowClass =
-                        blk.shadow === 'elevated'
-                          ? 'shadow-lg'
-                          : blk.shadow === 'soft'
-                            ? 'shadow-sm'
-                            : blk.shadow === 'border'
-                              ? 'border border-slate-300'
-                              : '';
 
-                      return (
-                        <div
-                          key={blk.id}
-                          onClick={() => {
-                            setSelectedStageId(blk.id);
-                            setEditingSource('stage');
-                          }}
-                          style={{
-                            position: 'absolute',
-                            left: `${blk.xPercent}%`,
-                            top: `${topPct}%`,
-                            width: `${blk.widthPercent}%`,
-                            zIndex: blk.zIndex,
-                            padding: `${blk.padding}px`,
-                            backgroundColor: blk.frameBg,
-                            borderRadius: `${blk.borderRadius}px`,
-                            transform:
-                              blk.canvasRotation !== 0
-                                ? `rotate(${blk.canvasRotation}deg)`
-                                : undefined,
-                            transformOrigin: 'center center',
-                          }}
-                          className={`overflow-hidden cursor-pointer ${shadowClass}`}
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="mt-2 flex flex-wrap items-center justify-between gap-1.5"
+                    >
+                      <code className="min-w-0 flex-1 truncate rounded bg-slate-100 px-2 py-1 font-mono text-[10px] text-slate-600 dark:bg-slate-900 dark:text-slate-300">
+                        {pageUrl}
+                      </code>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => loadSavedPageIntoEditor(pg)}
+                          className="rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                         >
-                          <RenderedBlockImage block={blk} />
-
-                          {blk.showCaption &&
-                            (blk.captionTitle || blk.captionSubtitle || blk.ctaLabel) && (
-                              <div className="px-1 pt-1.5 pb-0.5">
-                                {blk.captionTitle && (
-                                  <div
-                                    className={`text-[11px] font-semibold ${
-                                      blk.frameBg === '#0f172a' || pageConfig.pageBg === '#0f172a'
-                                        ? 'text-white'
-                                        : 'text-slate-900'
-                                    }`}
-                                  >
-                                    {blk.captionTitle}
-                                  </div>
-                                )}
-                                {blk.captionSubtitle && (
-                                  <div className="text-[10px] text-slate-500">
-                                    {blk.captionSubtitle}
-                                  </div>
-                                )}
-                                {blk.ctaLabel && (
-                                  <span className="mt-1 inline-block rounded bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-white">
-                                    {blk.ctaLabel}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-
-              {/* Identical Home Bar */}
-              <div className="flex h-4 shrink-0 items-center justify-center bg-slate-900">
-                <div className="h-1 w-20 rounded-full bg-slate-700" />
-              </div>
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(pageUrl);
+                            setCopiedPageId(pg.id);
+                            setTimeout(() => setCopiedPageId(null), 1600);
+                          }}
+                          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          {copiedPageId === pg.id ? (
+                            <Check className="h-3 w-3 text-emerald-600" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          {copiedPageId === pg.id ? 'Copied' : 'URL'}
+                        </button>
+                        <a
+                          href={pageUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          Open
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicatePage(pg)}
+                          title="Duplicate for another person/campaign"
+                          className="rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          Clone
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSavedPage(pg.id)}
+                          aria-label={`Delete ${pg.name}`}
+                          className="rounded border border-red-200 bg-red-50 p-1 text-red-600 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
-        </section>
-      </div>
+        </div>
+      )}
 
-      {/* LIVE MOBILE QR + AUTO GITHUB HTML SYNC MODAL */}
+      {/* LIVE QR + AUTO GITHUB HTML SYNC MODAL */}
       {showQrModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
@@ -3077,11 +3622,11 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                 <div className="flex items-center gap-2">
                   <QrCode className="h-4 w-4 text-emerald-600" />
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Real Mobile Live QR Sync
+                    {activePage.name} · Unique Live QR &amp; URL
                   </h3>
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Scan QR on your phone first (blank page opens), then arrange images in Mobile 1 to see exact Mobile 2 output live on phone.
+                  Is page ka apna alag URL hai — phone par Mobile design aur laptop par Desktop design live khulega.
                 </p>
               </div>
               <button
@@ -3094,12 +3639,11 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
               </button>
             </div>
 
-            {/* QR Display */}
             <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
               {qrDataUrl ? (
                 <img
                   src={qrDataUrl}
-                  alt="Mobile Live Preview QR Code"
+                  alt="Page Live Preview QR Code"
                   className="h-52 w-52 rounded-lg border border-slate-200 bg-white p-1"
                 />
               ) : (
@@ -3139,22 +3683,13 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
               </div>
             </div>
 
-            {/* Live Page & Auto GitHub Sync Controls */}
             <div className="space-y-2.5 rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium text-slate-800 dark:text-slate-200">
-                  Phone Screen State
+                  Page Layouts
                 </span>
-                <span
-                  className={`font-mono text-[11px] font-medium ${
-                    mainBlocks.length === 0
-                      ? 'text-slate-500'
-                      : 'text-emerald-700 dark:text-emerald-400'
-                  }`}
-                >
-                  {mainBlocks.length === 0
-                    ? 'Blank Page Ready'
-                    : `Live (${mainBlocks.length} layer${mainBlocks.length > 1 ? 's' : ''})`}
+                <span className="font-mono text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                  Mobile: {mobileBlocks.length} · Desktop: {desktopBlocks.length}
                 </span>
               </div>
 
@@ -3200,7 +3735,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
               {isUnlocked && owner && repo && (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                   <span className="font-mono truncate">
-                    {owner}/{repo}/live-page/index.html
+                    {owner}/{repo}/live-page/{activePage.slug}/index.html
                   </span>
                   {ghSyncStatus === 'syncing' && (
                     <span className="text-blue-600 dark:text-blue-400">Saving to GitHub...</span>
@@ -3224,15 +3759,9 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                 </div>
               )}
 
-              {hasLocalOnlyMainImages && (
+              {hasLocalOnlyImages && (
                 <div className="rounded bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-                  Note: Local device photos (blob URLs) won&apos;t load on another phone. Use GitHub, ImgBB, ImageKit, or Cloudinary images for live phone view.
-                </div>
-              )}
-
-              {typeof window !== 'undefined' && window.location.hostname.startsWith('ais-dev-') && (
-                <div className="rounded bg-blue-50 px-2 py-1.5 text-[11px] text-blue-800 dark:bg-blue-950/40 dark:text-blue-300">
-                  Tip: On your public Vercel/Render URL, scanning with any phone camera opens immediately without login.
+                  Note: Local device photos (blob URLs) won&apos;t load on another phone. Use GitHub, ImgBB, ImageKit, or Cloudinary images for live view.
                 </div>
               )}
             </div>
@@ -3240,13 +3769,11 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setLiveRoomId(`pg-${Math.random().toString(36).slice(2, 8)}`);
-                }}
+                onClick={() => handleCreateNewPage()}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
               >
-                <RefreshCw className="h-3 w-3" />
-                New Blank QR
+                <FilePlus2 className="h-3 w-3" />
+                New Blank Page
               </button>
               <button
                 type="button"

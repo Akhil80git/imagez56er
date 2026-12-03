@@ -61,7 +61,10 @@ import { PageBuilderView } from './components/PageBuilderView';
 
 type ActiveTab = 'upload' | 'library' | 'repo' | 'vault' | 'page' | ExternalProviderId;
 
-const LiveQueryViewer: React.FC<{ ghRef: string }> = ({ ghRef }) => {
+const LiveQueryViewer: React.FC<{ ghRef: string; ghPath?: string }> = ({
+  ghRef,
+  ghPath = 'live-page/index.html',
+}) => {
   const [bodyHtml, setBodyHtml] = useState<string>('');
   const [pageBg, setPageBg] = useState<string>('#ffffff');
   const [desktopMaxW, setDesktopMaxW] = useState<number>(390);
@@ -100,7 +103,7 @@ const LiveQueryViewer: React.FC<{ ghRef: string }> = ({ ghRef }) => {
 
       try {
         const res = await fetch(
-          `/api/gh-live?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}&path=${encodeURIComponent('live-page/index.html')}&lastSha=${encodeURIComponent(lastSha)}&_t=${Date.now()}`,
+          `/api/gh-live?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}&path=${encodeURIComponent(ghPath)}&lastSha=${encodeURIComponent(lastSha)}&_t=${Date.now()}`,
           { cache: 'no-store' }
         );
         const contentType = res.headers.get('content-type') || '';
@@ -122,8 +125,13 @@ const LiveQueryViewer: React.FC<{ ghRef: string }> = ({ ghRef }) => {
       }
 
       try {
+        const cleanPath = ghPath
+          .split('/')
+          .filter(Boolean)
+          .map((s) => encodeURIComponent(s))
+          .join('/');
         const rawRes = await fetch(
-          `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/live-page/index.html?_t=${Date.now()}`,
+          `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${cleanPath}?_t=${Date.now()}`,
           { cache: 'no-store' }
         );
         if (rawRes.ok) {
@@ -141,13 +149,19 @@ const LiveQueryViewer: React.FC<{ ghRef: string }> = ({ ghRef }) => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [ghRef]);
+  }, [ghRef, ghPath]);
 
   return (
     <div style={{ background: pageBg }} className="min-h-dvh w-full">
       <style>{`
         .gitcdn-mobile-canvas { width: 100% !important; max-width: 100% !important; margin: 0 auto !important; box-sizing: border-box !important; }
         @media (min-width: 640px) { .gitcdn-mobile-canvas { max-width: ${desktopMaxW}px !important; } }
+        .gitcdn-view-mobile { display: block; width: 100%; }
+        .gitcdn-view-desktop { display: none; width: 100%; }
+        @media (min-width: 768px) {
+          .gitcdn-view-mobile { display: none !important; }
+          .gitcdn-view-desktop { display: block !important; }
+        }
       `}</style>
       <div dangerouslySetInnerHTML={{ __html: bodyHtml }} />
     </div>
@@ -158,9 +172,10 @@ export default function App() {
   const params = new URLSearchParams(window.location.search);
   const liveId = params.get('live');
   const ghRef = params.get('gh') ?? '';
+  const ghPath = params.get('p') || 'live-page/index.html';
 
   if (liveId) {
-    return <LiveQueryViewer ghRef={ghRef} />;
+    return <LiveQueryViewer ghRef={ghRef} ghPath={ghPath} />;
   }
 
   return <StudioWorkspace />;

@@ -35,9 +35,14 @@ function escapeHtmlAttr(str: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function renderLiveMobileViewerHtml(roomId: string, ghParam: string): string {
+function renderLiveMobileViewerHtml(
+  roomId: string,
+  ghParam: string,
+  ghPathParam = 'live-page/index.html'
+): string {
   const safeRoomId = JSON.stringify(roomId);
   const safeGh = JSON.stringify(ghParam);
+  const safeGhPath = JSON.stringify(ghPathParam);
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -71,6 +76,22 @@ function renderLiveMobileViewerHtml(roomId: string, ghParam: string): string {
         max-width: var(--desktop-max-w, 390px) !important;
       }
     }
+    .gitcdn-view-mobile {
+      display: block;
+      width: 100%;
+    }
+    .gitcdn-view-desktop {
+      display: none;
+      width: 100%;
+    }
+    @media (min-width: 768px) {
+      .gitcdn-view-mobile {
+        display: none !important;
+      }
+      .gitcdn-view-desktop {
+        display: block !important;
+      }
+    }
   </style>
 </head>
 <body>
@@ -79,6 +100,7 @@ function renderLiveMobileViewerHtml(roomId: string, ghParam: string): string {
     (function () {
       var roomId = ${safeRoomId};
       var ghRef = ${safeGh};
+      var ghPath = ${safeGhPath};
       var root = document.getElementById('live-root');
       var lastVersion = -1;
       var lastHash = '';
@@ -113,7 +135,7 @@ function renderLiveMobileViewerHtml(roomId: string, ghParam: string): string {
         var owner = encodeURIComponent(parts[0]);
         var repo = encodeURIComponent(parts[1]);
         var branch = encodeURIComponent(parts.slice(2).join('/'));
-        var apiUrl = '/api/gh-live?owner=' + owner + '&repo=' + repo + '&branch=' + branch + '&path=live-page%2Findex.html&lastSha=' + encodeURIComponent(lastGhSha) + '&_t=' + Date.now();
+        var apiUrl = '/api/gh-live?owner=' + owner + '&repo=' + repo + '&branch=' + branch + '&path=' + encodeURIComponent(ghPath) + '&lastSha=' + encodeURIComponent(lastGhSha) + '&_t=' + Date.now();
         var res = await fetch(apiUrl, { cache: 'no-store' });
         if (!res.ok) return;
         var json = await res.json();
@@ -310,9 +332,13 @@ async function startServer() {
     const id = req.params.id;
     const safeId = isValidRoomId(id) ? id : 'default-live';
     const ghParam = typeof req.query.gh === 'string' ? req.query.gh : '';
+    const ghPathParam =
+      typeof req.query.p === 'string' && req.query.p.trim()
+        ? req.query.p.trim()
+        : 'live-page/index.html';
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    res.send(renderLiveMobileViewerHtml(escapeHtmlAttr(safeId), ghParam));
+    res.send(renderLiveMobileViewerHtml(escapeHtmlAttr(safeId), ghParam, ghPathParam));
   });
 
   const distDir = path.resolve(__dirname, 'dist');
