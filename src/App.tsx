@@ -1,26 +1,41 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Cloud,
   FolderGit2,
   Image as ImageIcon,
+  ImagePlus,
   KeyRound,
   Lock,
   Menu,
   Moon,
   Scale,
+  Sparkles,
   Sun,
   UploadCloud,
   X,
 } from 'lucide-react';
 import {
   clearEncryptedVault,
+  clearHostsVault,
+  getHostsVaultMetadata,
   getVaultMetadata,
   loadRepoPreferences,
+  saveEncryptedHostCredentials,
   saveEncryptedToken,
   saveRepoPreferences,
+  unlockEncryptedHostCredentials,
   unlockEncryptedToken,
+  type EncryptedHostsVaultRecord,
   type EncryptedVaultRecord,
+  type ExternalHostCredentials,
   type RepoPreferences,
 } from './lib/cryptoVault';
+import {
+  loadExternalUploadHistory,
+  saveExternalUploadHistory,
+  type ExternalProviderId,
+  type ExternalUploadRecord,
+} from './lib/externalHostsApi';
 import {
   checkMitLicense,
   commitMitLicense,
@@ -38,8 +53,9 @@ import { TokenVaultView } from './components/TokenVaultView';
 import { RepoLicenseView } from './components/RepoLicenseView';
 import { BulkUploaderView } from './components/BulkUploaderView';
 import { AssetLibraryView } from './components/AssetLibraryView';
+import { ExternalHostView } from './components/ExternalHostView';
 
-type ActiveTab = 'upload' | 'library' | 'repo' | 'vault';
+type ActiveTab = 'upload' | 'library' | 'repo' | 'vault' | ExternalProviderId;
 
 export default function App() {
   const [darkMode, setDarkMode] = useState<boolean>(() => {
@@ -55,6 +71,17 @@ export default function App() {
   const [githubUser, setGithubUser] = useState<GitHubUser | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
+
+  // Encrypted External Hosts Vault & Session State (passphrase stays strictly in memory)
+  const [hostsVaultMeta, setHostsVaultMeta] = useState<EncryptedHostsVaultRecord | null>(() =>
+    getHostsVaultMetadata()
+  );
+  const [hostCredentials, setHostCredentials] = useState<ExternalHostCredentials | null>(null);
+  const [isHostsUnlocked, setIsHostsUnlocked] = useState(false);
+  const [sessionPassphrase, setSessionPassphrase] = useState<string | null>(null);
+  const [externalHistory, setExternalHistory] = useState<ExternalUploadRecord[]>(() =>
+    loadExternalUploadHistory()
+  );
 
   const [prefs, setPrefs] = useState<RepoPreferences>(() => loadRepoPreferences());
   const [repos, setRepos] = useState<GitHubRepo[]>([]);
@@ -174,9 +201,13 @@ export default function App() {
 
         if (targetOwner && targetRepo) {
           await syncRepoData(plainToken, targetOwner, targetRepo, targetBranch);
-          setActiveTab('upload');
+          setActiveTab((curr) =>
+            curr === 'imgbb' || curr === 'imagekit' || curr === 'cloudinary' ? curr : 'upload'
+          );
         } else {
-          setActiveTab('repo');
+          setActiveTab((curr) =>
+            curr === 'imgbb' || curr === 'imagekit' || curr === 'cloudinary' ? curr : 'repo'
+          );
         }
       } catch (err) {
         setToken(null);
@@ -191,15 +222,27 @@ export default function App() {
     [syncRepoData]
   );
 
+  const tryAutoUnlockHosts = async (passphrase: string) => {
+    if (!getHostsVaultMetadata()) return;
+    try {
+      const creds = await unlockEncryptedHostCredentials(passphrase);
+      setHostCredentials(creds);
+      setIsHostsUnlocked(true);
+    } catch {
+      // Different passphrase for hosts vault; user can unlock separately in host tab
+    }
+  };
+
   const handleSaveAndUnlock = async (plainToken: string, passphrase: string) => {
     setIsVerifying(true);
     setAuthError(null);
     try {
-      // Verify token with GitHub first before saving encrypted vault
       await verifyGitHubToken(plainToken);
       const record = await saveEncryptedToken(plainToken, passphrase);
       setVaultMeta(record);
+      setSessionPassphrase(passphrase);
       await initializeSession(plainToken);
+      await tryAutoUnlockHosts(passphrase);
     } catch (err) {
       setIsVerifying(false);
       throw err;
@@ -211,7 +254,9 @@ export default function App() {
     setAuthError(null);
     try {
       const decryptedToken = await unlockEncryptedToken(passphrase);
+      setSessionPassphrase(passphrase);
       await initializeSession(decryptedToken);
+      await tryAutoUnlockHosts(passphrase);
     } catch (err) {
       setIsVerifying(false);
       throw err;
@@ -226,13 +271,74 @@ export default function App() {
     setFolders([]);
     setMitStatus(null);
     setAuthError(null);
+    setHostCredentials(null);
+    setIsHostsUnlocked(false);
+    setSessionPassphrase(null);
     setActiveTab('vault');
   };
 
   const handleWipeVault = () => {
     clearEncryptedVault();
     setVaultMeta(null);
-    handleLockVault();
+    setToken(null);
+    setGithubUser(null);
+    setRepos([]);
+    setImages([]);
+    setFolders([]);
+    setMitStatus(null);
+    setAuthError(null);
+    setActiveTab('vault');
+  };
+
+  const handleSaveHostCredentials = async (
+    nextCreds: ExternalHostCredentials,
+    passphraseOverride?: string
+  ) => {
+    const pass = passphraseOverride ?? sessionPassphrase;
+    if (!pass) {
+      throw new Error('Enter a vault passphrase to encrypt host API keys.');
+    }
+    const record = await saveEncryptedHostCredentials(nextCreds, pass);
+    setHostsVaultMeta(record);
+    setHostCredentials(nextCreds);
+    setIsHostsUnlocked(true);
+    setSessionPassphrase(pass);
+  };
+
+  const handleUnlockHosts = async (passphrase: string) => {
+    const creds = await unlockEncryptedHostCredentials(passphrase);
+    setHostCredentials(creds);
+    setIsHostsUnlocked(true);
+    setSessionPassphrase(passphrase);
+  };
+
+  const handleLockHosts = () => {
+    setHostCredentials(null);
+    setIsHostsUnlocked(false);
+    setSessionPassphrase(null);
+  };
+
+  const handleClearHosts = () => {
+    clearHostsVault();
+    setHostsVaultMeta(null);
+    setHostCredentials(null);
+    setIsHostsUnlocked(false);
+  };
+
+  const handleAddExternalHistory = (records: ExternalUploadRecord[]) => {
+    setExternalHistory((prev) => {
+      const next = [...records, ...prev].slice(0, 200);
+      saveExternalUploadHistory(next);
+      return next;
+    });
+  };
+
+  const handleDeleteExternalHistory = (id: string) => {
+    setExternalHistory((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      saveExternalUploadHistory(next);
+      return next;
+    });
   };
 
   const handleRefreshRepos = async () => {
@@ -263,7 +369,6 @@ export default function App() {
       repo: created.name,
       branch: created.default_branch || 'main',
     }));
-    // Wait briefly for GitHub's auto_init branch creation to settle
     await new Promise((r) => setTimeout(r, 900));
     await syncRepoData(token, created.owner.login, created.name, created.default_branch || 'main');
   };
@@ -314,15 +419,29 @@ export default function App() {
     return counts;
   }, [images]);
 
+  const externalCountsByProvider = useMemo(() => {
+    const counts: Record<ExternalProviderId, number> = {
+      imgbb: 0,
+      imagekit: 0,
+      cloudinary: 0,
+    };
+    for (const rec of externalHistory) {
+      counts[rec.provider] = (counts[rec.provider] ?? 0) + 1;
+    }
+    return counts;
+  }, [externalHistory]);
+
   const isUnlocked = Boolean(token && githubUser);
 
-  const navItems: Array<{
+  type NavItem = {
     id: ActiveTab;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
     disabled?: boolean;
     count?: number;
-  }> = [
+  };
+
+  const githubNavItems: NavItem[] = [
     { id: 'upload', label: 'Upload Images', icon: UploadCloud, disabled: !isUnlocked },
     {
       id: 'library',
@@ -332,7 +451,28 @@ export default function App() {
       count: isUnlocked ? images.length : undefined,
     },
     { id: 'repo', label: 'Repo & MIT', icon: FolderGit2, disabled: !isUnlocked },
-    { id: 'vault', label: 'Token Vault', icon: KeyRound },
+  ];
+
+  const externalHostNavItems: NavItem[] = [
+    {
+      id: 'imgbb',
+      label: 'ImgBB Host',
+      icon: ImagePlus,
+      count: externalCountsByProvider.imgbb > 0 ? externalCountsByProvider.imgbb : undefined,
+    },
+    {
+      id: 'imagekit',
+      label: 'ImageKit CDN',
+      icon: Sparkles,
+      count: externalCountsByProvider.imagekit > 0 ? externalCountsByProvider.imagekit : undefined,
+    },
+    {
+      id: 'cloudinary',
+      label: 'Cloudinary CDN',
+      icon: Cloud,
+      count:
+        externalCountsByProvider.cloudinary > 0 ? externalCountsByProvider.cloudinary : undefined,
+    },
   ];
 
   const activePageTitle =
@@ -342,16 +482,60 @@ export default function App() {
         ? 'CDN Library'
         : activeTab === 'repo'
           ? 'Repository & MIT License'
-          : 'Encrypted Token Vault';
+          : activeTab === 'imgbb'
+            ? 'ImgBB Direct Host'
+            : activeTab === 'imagekit'
+              ? 'ImageKit CDN'
+              : activeTab === 'cloudinary'
+                ? 'Cloudinary CDN'
+                : 'Encrypted Token Vault';
+
+  const isExternalTab =
+    activeTab === 'imgbb' || activeTab === 'imagekit' || activeTab === 'cloudinary';
 
   const navigateTo = (tab: ActiveTab) => {
-    if (!isUnlocked && tab !== 'vault') return;
+    const requiresGitHub = tab === 'upload' || tab === 'library' || tab === 'repo';
+    if (!isUnlocked && requiresGitHub) return;
     setActiveTab(tab);
     setMobileMenuOpen(false);
   };
 
+  const renderNavButton = (item: NavItem) => {
+    const Icon = item.icon;
+    const isActive = activeTab === item.id;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        disabled={item.disabled}
+        onClick={() => navigateTo(item.id)}
+        className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+          isActive
+            ? 'bg-slate-900 text-white dark:bg-blue-600'
+            : item.disabled
+              ? 'cursor-not-allowed text-slate-400 dark:text-slate-600'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+        }`}
+      >
+        <span className="flex items-center gap-2.5">
+          <Icon className="h-4 w-4 shrink-0" />
+          <span>{item.label}</span>
+        </span>
+        {typeof item.count === 'number' && (
+          <span
+            className={`font-mono text-xs tabular-nums ${
+              isActive ? 'text-slate-300 dark:text-blue-100' : 'text-slate-400 dark:text-slate-500'
+            }`}
+          >
+            {item.count}
+          </span>
+        )}
+      </button>
+    );
+  };
+
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Mobile Sidebar Backdrop */}
       {mobileMenuOpen && (
         <div
@@ -360,13 +544,13 @@ export default function App() {
         />
       )}
 
-      {/* Sidebar */}
+      {/* Fixed Vertical Navigation Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:translate-x-0 dark:border-slate-800 dark:bg-slate-900 ${
+        className={`fixed inset-y-0 left-0 z-40 flex h-full w-64 shrink-0 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:translate-x-0 dark:border-slate-800 dark:bg-slate-900 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5 dark:border-slate-800">
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 px-5 dark:border-slate-800">
           <button
             type="button"
             onClick={() => navigateTo(isUnlocked ? 'upload' : 'vault')}
@@ -384,47 +568,36 @@ export default function App() {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 p-3">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                disabled={item.disabled}
-                onClick={() => navigateTo(item.id)}
-                className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
-                  isActive
-                    ? 'bg-slate-900 text-white dark:bg-blue-600'
-                    : item.disabled
-                      ? 'cursor-not-allowed text-slate-400 dark:text-slate-600'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span>{item.label}</span>
-                </span>
-                {typeof item.count === 'number' && (
-                  <span
-                    className={`font-mono text-xs tabular-nums ${
-                      isActive ? 'text-slate-300 dark:text-blue-100' : 'text-slate-400 dark:text-slate-500'
-                    }`}
-                  >
-                    {item.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <nav className="flex-1 overflow-y-auto p-3 space-y-5">
+          <div>
+            <div className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              GitHub + jsDelivr
+            </div>
+            <div className="space-y-1">{githubNavItems.map(renderNavButton)}</div>
+          </div>
+
+          <div>
+            <div className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              Free Image Hosts
+            </div>
+            <div className="space-y-1">{externalHostNavItems.map(renderNavButton)}</div>
+          </div>
+
+          <div>
+            <div className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              Security
+            </div>
+            <div className="space-y-1">
+              {renderNavButton({ id: 'vault', label: 'Token Vault', icon: KeyRound })}
+            </div>
+          </div>
         </nav>
 
         {/* Sidebar Bottom Connection Summary */}
-        <div className="border-t border-slate-200 p-4 space-y-3 dark:border-slate-800">
+        <div className="shrink-0 border-t border-slate-200 p-4 space-y-3 dark:border-slate-800">
           {isUnlocked && prefs.owner && prefs.repo ? (
             <div className="space-y-2 text-xs">
-              <div className="text-slate-500 dark:text-slate-400">Active Target</div>
+              <div className="text-slate-500 dark:text-slate-400">Active GitHub Target</div>
               <button
                 type="button"
                 onClick={() => navigateTo('repo')}
@@ -452,11 +625,11 @@ export default function App() {
           ) : (
             <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <Lock className="h-3.5 w-3.5 shrink-0" />
-              <span>{vaultMeta ? 'Vault locked in storage' : 'No token configured'}</span>
+              <span>{vaultMeta ? 'GitHub vault locked' : 'GitHub not connected'}</span>
             </div>
           )}
 
-          {isUnlocked && (
+          {(isUnlocked || isHostsUnlocked) && (
             <button
               type="button"
               onClick={handleLockVault}
@@ -469,10 +642,10 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Main Content Workspace */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/* Main Content Workspace (Scrolls Independently) */}
+      <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top Bar */}
-        <header className="flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 dark:border-slate-800 dark:bg-slate-900">
+        <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
@@ -485,7 +658,11 @@ export default function App() {
 
             <div className="flex min-w-0 items-center gap-2 text-sm">
               <span className="hidden text-slate-400 sm:inline">
-                {prefs.owner && prefs.repo && isUnlocked ? `${prefs.owner}/${prefs.repo}` : 'Workspace'}
+                {isExternalTab
+                  ? 'Free Image Hosts'
+                  : prefs.owner && prefs.repo && isUnlocked
+                    ? `${prefs.owner}/${prefs.repo}`
+                    : 'Workspace'}
               </span>
               <span className="hidden text-slate-300 sm:inline dark:text-slate-700">/</span>
               <h1 className="font-semibold text-slate-900 truncate dark:text-slate-100">
@@ -535,8 +712,8 @@ export default function App() {
           </div>
         </header>
 
-        {/* Viewport Body */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">
+        {/* Scrollable Viewport Body */}
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
           <div className="mx-auto max-w-6xl">
             {activeTab === 'vault' && (
               <TokenVaultView
@@ -586,6 +763,7 @@ export default function App() {
                       r.name.toLowerCase() === prefs.repo.toLowerCase()
                   )?.permissions?.push ?? true
                 }
+                existingImages={images}
                 existingFolders={folders}
                 recentFolders={prefs.recentFolders}
                 existingImageCountsByFolder={existingImageCountsByFolder}
@@ -612,6 +790,23 @@ export default function App() {
                 onDeleteImage={handleDeleteImage}
                 onNavigateUpload={() => navigateTo('upload')}
                 onNavigateRepo={() => navigateTo('repo')}
+              />
+            )}
+
+            {isExternalTab && (
+              <ExternalHostView
+                provider={activeTab}
+                hostsVaultMeta={hostsVaultMeta}
+                hostCredentials={hostCredentials}
+                isHostsUnlocked={isHostsUnlocked}
+                hasSessionPassphrase={Boolean(sessionPassphrase)}
+                history={externalHistory}
+                onSaveCredentials={handleSaveHostCredentials}
+                onUnlockHosts={handleUnlockHosts}
+                onLockHosts={handleLockHosts}
+                onClearHosts={handleClearHosts}
+                onAddHistoryRecords={handleAddExternalHistory}
+                onDeleteHistoryRecord={handleDeleteExternalHistory}
               />
             )}
           </div>

@@ -1,4 +1,5 @@
 const VAULT_STORAGE_KEY = 'gitcdn_encrypted_vault_v1';
+const HOSTS_VAULT_STORAGE_KEY = 'gitcdn_hosts_vault_v1';
 const PREFS_STORAGE_KEY = 'gitcdn_repo_prefs_v1';
 const PBKDF2_ITERATIONS = 210000;
 
@@ -12,6 +13,33 @@ export interface EncryptedVaultRecord {
   ciphertext: string;
   updatedAt: string;
   tokenHint: string;
+}
+
+export interface ExternalHostCredentials {
+  imgbb?: {
+    apiKey: string;
+  };
+  imagekit?: {
+    publicKey: string;
+    privateKey: string;
+    urlEndpoint: string;
+  };
+  cloudinary?: {
+    cloudName: string;
+    uploadPreset: string;
+  };
+}
+
+export interface EncryptedHostsVaultRecord {
+  version: 1;
+  algorithm: 'AES-GCM';
+  kdf: 'PBKDF2-SHA256';
+  iterations: number;
+  salt: string;
+  iv: string;
+  ciphertext: string;
+  updatedAt: string;
+  configuredProviders: Array<'imgbb' | 'imagekit' | 'cloudinary'>;
 }
 
 export interface RepoPreferences {
@@ -152,6 +180,95 @@ export function getVaultMetadata(): EncryptedVaultRecord | null {
 
 export function clearEncryptedVault(): void {
   localStorage.removeItem(VAULT_STORAGE_KEY);
+}
+
+// --- Encrypted External Image Hosts Vault (ImgBB, ImageKit, Cloudinary) ---
+
+export function getHostsVaultMetadata(): EncryptedHostsVaultRecord | null {
+  try {
+    const raw = localStorage.getItem(HOSTS_VAULT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as EncryptedHostsVaultRecord;
+    if (parsed && parsed.version === 1 && parsed.ciphertext && parsed.salt && parsed.iv) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveEncryptedHostCredentials(
+  creds: ExternalHostCredentials,
+  passphrase: string
+): Promise<EncryptedHostsVaultRecord> {
+  if (passphrase.length < 4) {
+    throw new Error('Vault passphrase must be at least 4 characters long.');
+  }
+
+  const salt = window.crypto.getRandomValues(new Uint8Array(16));
+  const iv = window.crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveAesKey(passphrase, salt);
+
+  const configuredProviders: EncryptedHostsVaultRecord['configuredProviders'] = [];
+  if (creds.imgbb?.apiKey?.trim()) configuredProviders.push('imgbb');
+  if (creds.imagekit?.publicKey?.trim() && creds.imagekit?.privateKey?.trim()) {
+    configuredProviders.push('imagekit');
+  }
+  if (creds.cloudinary?.cloudName?.trim() && creds.cloudinary?.uploadPreset?.trim()) {
+    configuredProviders.push('cloudinary');
+  }
+
+  const encoder = new TextEncoder();
+  const encryptedBuffer = await window.crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: iv as BufferSource },
+    key,
+    encoder.encode(JSON.stringify(creds))
+  );
+
+  const record: EncryptedHostsVaultRecord = {
+    version: 1,
+    algorithm: 'AES-GCM',
+    kdf: 'PBKDF2-SHA256',
+    iterations: PBKDF2_ITERATIONS,
+    salt: bytesToBase64(salt),
+    iv: bytesToBase64(iv),
+    ciphertext: bytesToBase64(new Uint8Array(encryptedBuffer)),
+    updatedAt: new Date().toISOString(),
+    configuredProviders,
+  };
+
+  localStorage.setItem(HOSTS_VAULT_STORAGE_KEY, JSON.stringify(record));
+  return record;
+}
+
+export async function unlockEncryptedHostCredentials(passphrase: string): Promise<ExternalHostCredentials> {
+  const record = getHostsVaultMetadata();
+  if (!record) {
+    return {};
+  }
+
+  const salt = base64ToBytes(record.salt);
+  const iv = base64ToBytes(record.iv);
+  const ciphertext = base64ToBytes(record.ciphertext);
+
+  const key = await deriveAesKey(passphrase, salt);
+
+  try {
+    const decryptedBuffer = await window.crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: iv as BufferSource },
+      key,
+      ciphertext as BufferSource
+    );
+    const json = new TextDecoder().decode(decryptedBuffer);
+    return JSON.parse(json) as ExternalHostCredentials;
+  } catch {
+    throw new Error('Incorrect vault passphrase for saved host API keys.');
+  }
+}
+
+export function clearHostsVault(): void {
+  localStorage.removeItem(HOSTS_VAULT_STORAGE_KEY);
 }
 
 export function saveRepoPreferences(prefs: RepoPreferences): void {

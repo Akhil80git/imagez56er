@@ -14,7 +14,7 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
-import { uploadImageToGitHub } from '../lib/githubApi';
+import { uploadImageToGitHub, type RepoImageItem } from '../lib/githubApi';
 import {
   formatBytes,
   getExtensionFromFilename,
@@ -27,6 +27,47 @@ import {
   type ImageProcessMode,
   type ProcessImageOptions,
 } from '../lib/imageUtils';
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function getNextSafeStartNumber(
+  folder: string,
+  prefix: string,
+  existingImages: RepoImageItem[],
+  queueItems: QueuedUploadItem[]
+): number {
+  const cleanPref = sanitizeFileStem(prefix || folder.split('/').pop() || 'img');
+  const pattern = new RegExp(`^${escapeRegExp(cleanPref)}-(\\d+)$`, 'i');
+  let maxNum = 0;
+
+  for (const img of existingImages) {
+    if (img.folder !== folder) continue;
+    const dotIdx = img.name.lastIndexOf('.');
+    const stem = (dotIdx > 0 ? img.name.slice(0, dotIdx) : img.name).toLowerCase();
+    const match = stem.match(pattern);
+    if (match) {
+      const n = Number.parseInt(match[1], 10);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+
+  for (const q of queueItems) {
+    if (q.status === 'done' || q.status === 'uploading') {
+      const uploadedFolder = q.uploadedPath ? q.uploadedPath.split('/').slice(0, -1).join('/') : folder;
+      if (uploadedFolder !== folder) continue;
+      const stem = sanitizeFileStem(q.stem);
+      const match = stem.match(pattern);
+      if (match) {
+        const n = Number.parseInt(match[1], 10);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    }
+  }
+
+  return maxNum + 1;
+}
 
 export interface QueuedUploadItem {
   id: string;
@@ -51,6 +92,7 @@ interface BulkUploaderViewProps {
   repo: string;
   branch: string;
   canPush?: boolean;
+  existingImages: RepoImageItem[];
   existingFolders: string[];
   recentFolders: string[];
   existingImageCountsByFolder: Record<string, number>;
@@ -71,6 +113,7 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
   repo,
   branch,
   canPush = true,
+  existingImages,
   existingFolders,
   recentFolders,
   existingImageCountsByFolder,
@@ -119,6 +162,50 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
     new Set([...existingFolders, ...recentFolders, ...PRESET_CATEGORIES])
   ).filter((f) => f && f !== 'root');
 
+  const minSafeStart = getNextSafeStartNumber(cleanFolder, prefixInput, existingImages, queue);
+
+  const usedStemsInFolder = new Set<string>();
+  for (const img of existingImages) {
+    if (img.folder === cleanFolder) {
+      const dotIdx = img.name.lastIndexOf('.');
+      const stem = (dotIdx > 0 ? img.name.slice(0, dotIdx) : img.name).toLowerCase();
+      usedStemsInFolder.add(stem);
+    }
+  }
+  for (const q of queue) {
+    if (q.status === 'done' || q.status === 'uploading') {
+      const uploadedFolder = q.uploadedPath ? q.uploadedPath.split('/').slice(0, -1).join('/') : cleanFolder;
+      if (uploadedFolder === cleanFolder) {
+        usedStemsInFolder.add(sanitizeFileStem(q.stem));
+      }
+    }
+  }
+
+  const doneOrUploadingCount = queue.filter((q) => q.status === 'done' || q.status === 'uploading').length;
+
+  // Automatically advance startNumber & renumber pending queue items whenever folder, prefix, or repo files change
+  useEffect(() => {
+    const nextSafe = getNextSafeStartNumber(cleanFolder, prefixInput, existingImages, queueRef.current);
+    setStartNumber(nextSafe);
+    if (namingMode === 'prefix') {
+      const pref = sanitizeFileStem(prefixInput || cleanFolder.split('/').pop() || 'img');
+      let pendingIdx = 0;
+      setQueue((prev) =>
+        prev.map((item) => {
+          if (item.status === 'done' || item.status === 'uploading') {
+            return item;
+          }
+          const num = nextSafe + pendingIdx;
+          pendingIdx += 1;
+          return {
+            ...item,
+            stem: `${pref}-${zeroPad ? String(num).padStart(2, '0') : String(num)}`,
+          };
+        })
+      );
+    }
+  }, [cleanFolder, prefixInput, existingImages, doneOrUploadingCount, namingMode, zeroPad]);
+
   const parsedTargetBytes = (() => {
     if (!useTargetSize) return null;
     const num = Number(targetSizeValue);
@@ -146,12 +233,12 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
     );
   }, [processMode, webpQuality, scaleFactor, enhanceFormat, sharpenAmount, useTargetSize, targetSizeValue, targetSizeUnit]);
 
-  const computeBatchStem = (indexInBatch: number, file: File): string => {
+  const computeBatchStem = (indexInBatch: number, file: File, baseStart?: number): string => {
     if (namingMode === 'original') {
       return getStemFromFilename(file.name);
     }
     const cleanPrefix = sanitizeFileStem(prefixInput || cleanFolder.split('/').pop() || 'img');
-    const num = startNumber + indexInBatch;
+    const num = (baseStart ?? Math.max(startNumber, minSafeStart)) + indexInBatch;
     const numStr = zeroPad ? String(num).padStart(2, '0') : String(num);
     return `${cleanPrefix}-${numStr}`;
   };
@@ -160,8 +247,6 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
     setFolderInput(category);
     const leaf = category.split('/').pop() || category;
     setPrefixInput(leaf);
-    const existingCount = existingImageCountsByFolder[category] ?? 0;
-    setStartNumber(existingCount + 1);
   };
 
   const applyBatchNamingToPending = (
@@ -171,8 +256,10 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
     overridePad?: boolean
   ) => {
     const mode = overrideMode ?? namingMode;
-    const pref = sanitizeFileStem(overridePrefix ?? (prefixInput || cleanFolder.split('/').pop() || 'img'));
-    const start = overrideStart ?? startNumber;
+    const rawPref = overridePrefix ?? prefixInput;
+    const pref = sanitizeFileStem(rawPref || cleanFolder.split('/').pop() || 'img');
+    const safeMin = getNextSafeStartNumber(cleanFolder, rawPref, existingImages, queueRef.current);
+    const start = Math.max(safeMin, overrideStart ?? startNumber);
     const pad = overridePad ?? zeroPad;
 
     let pendingIdx = 0;
@@ -198,12 +285,16 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
     if (imageFiles.length === 0) return;
 
     setQueue((prev) => {
-      const existingPendingCount = prev.filter((q) => q.status !== 'done').length;
+      const safeStart = Math.max(
+        startNumber,
+        getNextSafeStartNumber(cleanFolder, prefixInput, existingImages, prev)
+      );
+      const existingPendingCount = prev.filter((q) => q.status === 'pending' || q.status === 'error').length;
       const additions: QueuedUploadItem[] = imageFiles.map((file, idx) => ({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
         file,
         previewUrl: URL.createObjectURL(file),
-        stem: computeBatchStem(existingPendingCount + idx, file),
+        stem: computeBatchStem(existingPendingCount + idx, file, safeStart),
         originalExt: getExtensionFromFilename(file.name),
         status: 'pending',
       }));
@@ -300,16 +391,33 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
     let anySuccess = false;
     const processOpts = buildProcessOptions();
 
+    const seenInBatch = new Set<string>(usedStemsInFolder);
+
     // GitHub Contents API commits sequentially to avoid branch ref conflicts
     for (const target of targets) {
+      const safeStem = sanitizeFileStem(target.stem);
+      if (seenInBatch.has(safeStem)) {
+        setQueue((prev) =>
+          prev.map((q) =>
+            q.id === target.id
+              ? {
+                  ...q,
+                  status: 'error',
+                  error: `Filename "${safeStem}" already exists in ${cleanFolder}/. Rename it or click Prefix + Number to auto-assign #${minSafeStart}+.`,
+                }
+              : q
+          )
+        );
+        continue;
+      }
+      seenInBatch.add(safeStem);
+
       setQueue((prev) =>
         prev.map((q) => (q.id === target.id ? { ...q, status: 'uploading', error: undefined } : q))
       );
 
       try {
         const processed = await processImageForUpload(target.file, processOpts);
-
-        const safeStem = sanitizeFileStem(target.stem);
         const fileName = `${safeStem}.${processed.extension}`;
         const fullPath = `${cleanFolder}/${fileName}`;
 
@@ -567,10 +675,11 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
                   <input
                     id="start-num"
                     type="number"
-                    min={1}
-                    value={startNumber}
+                    min={minSafeStart}
+                    value={Math.max(minSafeStart, startNumber)}
                     onChange={(e) => {
-                      const val = Math.max(1, Number(e.target.value) || 1);
+                      const raw = Number(e.target.value) || minSafeStart;
+                      const val = Math.max(minSafeStart, raw);
                       setStartNumber(val);
                       applyBatchNamingToPending('prefix', prefixInput, val);
                     }}
@@ -605,11 +714,18 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
               </div>
             )}
 
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              Target path preview:{' '}
-              <code className="font-mono text-slate-900 dark:text-slate-200">
-                {cleanFolder}/{namingMode === 'prefix' ? `${sanitizeFileStem(prefixInput || 'img')}-${zeroPad ? String(startNumber).padStart(2, '0') : startNumber}` : 'my-image'}.{previewExt}
-              </code>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span>
+                Target path preview:{' '}
+                <code className="font-mono text-slate-900 dark:text-slate-200">
+                  {cleanFolder}/{namingMode === 'prefix' ? `${sanitizeFileStem(prefixInput || 'img')}-${zeroPad ? String(Math.max(minSafeStart, startNumber)).padStart(2, '0') : Math.max(minSafeStart, startNumber)}` : 'my-image'}.{previewExt}
+                </code>
+              </span>
+              {namingMode === 'prefix' && minSafeStart > 1 && (
+                <span className="font-mono text-[11px] font-medium text-emerald-700 tabular-nums dark:text-emerald-400">
+                  1–{minSafeStart - 1} already used · locked min #{minSafeStart}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -996,9 +1112,20 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
 
           {/* Queue Rows */}
           <div className="divide-y divide-slate-200 dark:divide-slate-800">
-            {queue.map((item) => {
+            {queue.map((item, idx) => {
               const targetExt = getTargetExtension(item);
-              const previewPath = `${cleanFolder}/${sanitizeFileStem(item.stem)}.${targetExt}`;
+              const safeStem = sanitizeFileStem(item.stem);
+              const previewPath = `${cleanFolder}/${safeStem}.${targetExt}`;
+              const collidesWithExisting =
+                item.status !== 'done' &&
+                item.status !== 'uploading' &&
+                (usedStemsInFolder.has(safeStem) ||
+                  queue.some(
+                    (other, otherIdx) =>
+                      otherIdx < idx &&
+                      other.status !== 'done' &&
+                      sanitizeFileStem(other.stem) === safeStem
+                  ));
 
               return (
                 <div
@@ -1037,7 +1164,11 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
                               disabled={item.status === 'uploading'}
                               onChange={(e) => updateItemStem(item.id, e.target.value)}
                               aria-label={`Filename for ${item.file.name}`}
-                              className="min-w-[160px] rounded border border-slate-200 bg-white px-2 py-1 font-mono text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                              className={`min-w-[160px] rounded border px-2 py-1 font-mono text-xs font-medium focus:outline-none ${
+                                collidesWithExisting
+                                  ? 'border-red-400 bg-red-50 text-red-900 focus:border-red-600 dark:border-red-700 dark:bg-red-950/40 dark:text-red-200'
+                                  : 'border-slate-200 bg-white text-slate-900 focus:border-blue-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100'
+                              }`}
                             />
                             <span className="font-mono text-xs text-slate-500">.{targetExt}</span>
                           </div>
@@ -1057,6 +1188,14 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
                             <span>·</span>
                             <span className="font-mono truncate">{previewPath}</span>
                           </div>
+                          {collidesWithExisting && (
+                            <div className="flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                              <span>
+                                &ldquo;{safeStem}&rdquo; already exists in {cleanFolder}/. Rename it to avoid duplicate conflict.
+                              </span>
+                            </div>
+                          )}
                         </>
                       )}
 
