@@ -686,11 +686,55 @@ export function generateMobilePageHtml(blocks: MobileImageBlock[], config: Mobil
     })
     .join('\n');
 
-  const headerHtml = config.showHeaderBar
-    ? `\n  <h2 style="grid-column:span 2;margin:0 0 6px;font-size:16px;font-weight:700;color:#0f172a;">${escapeHtml(config.headerTitle)}</h2>`
-    : '';
+  const headerHtml =
+    config.showHeaderBar && blocks.length > 0
+      ? `\n  <h2 style="grid-column:span 2;margin:0 0 6px;font-size:16px;font-weight:700;color:${config.pageBg === '#0f172a' ? '#ffffff' : '#0f172a'};">${escapeHtml(config.headerTitle)}</h2>`
+      : '';
 
-  return `<section style="max-width:${config.deviceWidth}px;margin:0 auto;padding:${config.pagePadding}px;background:${escapeHtml(config.pageBg)};display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:${config.blockGap}px;font-family:system-ui,-apple-system,sans-serif;">${headerHtml}
+  return `<section class="gitcdn-mobile-canvas" style="width:100%;max-width:${config.deviceWidth}px;margin:0 auto;box-sizing:border-box;padding:${config.pagePadding}px;background:${escapeHtml(config.pageBg)};display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:${config.blockGap}px;font-family:system-ui,-apple-system,sans-serif;">${headerHtml}
 ${blockSnippets}
 </section>`;
+}
+
+export function generateStandaloneMobileHtml(
+  blocks: MobileImageBlock[],
+  config: MobilePageConfig
+): string {
+  const sectionHtml = generateMobilePageHtml(blocks, config);
+  const title = escapeHtml(config.headerTitle || 'Mobile Page');
+  const safeBg = escapeHtml(config.pageBg || '#ffffff');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>${title}</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      min-height: 100dvh;
+      background: ${safeBg};
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-text-size-adjust: 100%;
+    }
+    .gitcdn-mobile-canvas {
+      width: 100% !important;
+      max-width: 100% !important;
+      margin: 0 auto !important;
+    }
+    @media (min-width: 640px) {
+      .gitcdn-mobile-canvas {
+        max-width: ${config.deviceWidth}px !important;
+      }
+    }
+  </style>
+</head>
+<body>
+${sectionHtml}
+</body>
+</html>`;
 }

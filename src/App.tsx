@@ -61,7 +61,84 @@ import { PageBuilderView } from './components/PageBuilderView';
 
 type ActiveTab = 'upload' | 'library' | 'repo' | 'vault' | 'page' | ExternalProviderId;
 
+const LiveQueryViewer: React.FC<{ ghRef: string }> = ({ ghRef }) => {
+  const [bodyHtml, setBodyHtml] = useState<string>('');
+  const [pageBg, setPageBg] = useState<string>('#ffffff');
+  const [desktopMaxW, setDesktopMaxW] = useState<number>(390);
+
+  useEffect(() => {
+    let active = true;
+    let lastSha = '';
+
+    const poll = async () => {
+      if (!ghRef) return;
+      const parts = ghRef.split('/');
+      if (parts.length < 3) return;
+      const owner = encodeURIComponent(parts[0]);
+      const repo = encodeURIComponent(parts[1]);
+      const branch = encodeURIComponent(parts.slice(2).join('/'));
+      try {
+        const res = await fetch(
+          `https://api.github.com/repos/${owner}/${repo}/contents/live-page/index.html?ref=${branch}&_t=${Date.now()}`,
+          { cache: 'no-store' }
+        );
+        if (!res.ok || !active) return;
+        const json = (await res.json()) as { content?: string; sha?: string };
+        if (!json.content || json.sha === lastSha) return;
+        lastSha = json.sha ?? '';
+        const clean = json.content.replace(/\s+/g, '');
+        const bin = atob(clean);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const html = new TextDecoder().decode(bytes);
+
+        const bgMatch = html.match(/background:\s*([^;"}]+)/i);
+        if (bgMatch?.[1]) setPageBg(bgMatch[1].trim());
+        const wMatch = html.match(/max-width:\s*(\d+)px/i);
+        if (wMatch?.[1]) setDesktopMaxW(Number(wMatch[1]));
+
+        const match = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+        const inner = match ? match[1] : html;
+        if (active) {
+          setBodyHtml(inner.includes('<img') ? inner : '');
+        }
+      } catch {
+        // ignore transient network error during polling
+      }
+    };
+
+    void poll();
+    const timer = window.setInterval(() => void poll(), 2000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [ghRef]);
+
+  return (
+    <div style={{ background: pageBg }} className="min-h-dvh w-full">
+      <style>{`
+        .gitcdn-mobile-canvas { width: 100% !important; max-width: 100% !important; margin: 0 auto !important; box-sizing: border-box !important; }
+        @media (min-width: 640px) { .gitcdn-mobile-canvas { max-width: ${desktopMaxW}px !important; } }
+      `}</style>
+      <div dangerouslySetInnerHTML={{ __html: bodyHtml }} />
+    </div>
+  );
+};
+
 export default function App() {
+  const params = new URLSearchParams(window.location.search);
+  const liveId = params.get('live');
+  const ghRef = params.get('gh') ?? '';
+
+  if (liveId) {
+    return <LiveQueryViewer ghRef={ghRef} />;
+  }
+
+  return <StudioWorkspace />;
+}
+
+function StudioWorkspace() {
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('gitcdn_theme') === 'dark';

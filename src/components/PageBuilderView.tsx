@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   AlignCenter,
   AlignLeft,
@@ -12,6 +13,7 @@ import {
   Copy,
   Crop,
   Download,
+  ExternalLink,
   Eye,
   FlipHorizontal2,
   FlipVertical2,
@@ -27,6 +29,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  QrCode,
+  RefreshCw,
   Replace,
   RotateCcw,
   RotateCw,
@@ -39,8 +43,13 @@ import {
   Square,
   Sun,
   Trash2,
+  X,
 } from 'lucide-react';
-import { uploadImageToGitHub, type RepoImageItem } from '../lib/githubApi';
+import {
+  uploadImageToGitHub,
+  uploadTextFileToGitHub,
+  type RepoImageItem,
+} from '../lib/githubApi';
 import type { ExternalUploadRecord } from '../lib/externalHostsApi';
 import { formatBytes, sanitizeFileStem, sanitizeFolderPath } from '../lib/imageUtils';
 import {
@@ -48,6 +57,7 @@ import {
   createDefaultBlock,
   DEFAULT_CROP,
   generateMobilePageHtml,
+  generateStandaloneMobileHtml,
   getCroppedPixelDimensions,
   getPresetAspectRatio,
   getRotatedDimensions,
@@ -255,6 +265,23 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
   const [saveName, setSaveName] = useState<string>('');
   const [isSavingToGitHub, setIsSavingToGitHub] = useState<boolean>(false);
   const [savedCdnNotice, setSavedCdnNotice] = useState<string | null>(null);
+
+  // Live Real-Mobile QR Preview + Auto GitHub HTML Sync
+  const [liveRoomId, setLiveRoomId] = useState<string>(
+    () => `pg-${Math.random().toString(36).slice(2, 8)}`
+  );
+  const [serverLiveReady, setServerLiveReady] = useState<boolean>(true);
+  const [showQrModal, setShowQrModal] = useState<boolean>(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [copiedLiveUrl, setCopiedLiveUrl] = useState<boolean>(false);
+  const [autoSyncGitHub, setAutoSyncGitHub] = useState<boolean>(true);
+  const [ghSyncStatus, setGhSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [ghSyncUrl, setGhSyncUrl] = useState<string>('');
+  const [ghSyncError, setGhSyncError] = useState<string | null>(null);
+  const ghHtmlShaRef = useRef<string | null>(null);
+  const ghSyncInFlightRef = useRef<boolean>(false);
+  const ghPendingResyncRef = useRef<boolean>(false);
+  const lastPushedHtmlRef = useRef<string>('');
 
   // Interactive crop drag state (Left Workbench)
   const [dragState, setDragState] = useState<{
@@ -930,11 +957,141 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
 
   const handleCopyMobileHtml = async () => {
     if (mainBlocks.length === 0) return;
-    const html = generateMobilePageHtml(mainBlocks, pageConfig);
+    const html = generateStandaloneMobileHtml(mainBlocks, pageConfig);
     await navigator.clipboard.writeText(html);
     setCopiedHtml(true);
     setTimeout(() => setCopiedHtml(false), 1800);
   };
+
+  const liveMobileUrl = useMemo(() => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const ghVal =
+      isUnlocked && owner && repo ? `${owner}/${repo}/${branch || 'main'}` : '';
+    if (serverLiveReady) {
+      return ghVal
+        ? `${origin}/live/${liveRoomId}?gh=${encodeURIComponent(ghVal)}`
+        : `${origin}/live/${liveRoomId}`;
+    }
+    return ghVal
+      ? `${origin}/?live=${encodeURIComponent(liveRoomId)}&gh=${encodeURIComponent(ghVal)}`
+      : `${origin}/?live=${encodeURIComponent(liveRoomId)}`;
+  }, [liveRoomId, serverLiveReady, isUnlocked, owner, repo, branch]);
+
+  const hasLocalOnlyMainImages = useMemo(
+    () => mainBlocks.some((b) => b.srcUrl.startsWith('blob:') || b.srcUrl.startsWith('data:')),
+    [mainBlocks]
+  );
+
+  // Sync Mobile 2 live state to server room immediately (even while blank so scanned phone stays blank until Mobile 2 fills)
+  useEffect(() => {
+    let cancelled = false;
+    const innerHtml = generateMobilePageHtml(mainBlocks, pageConfig);
+    const pushRoom = async () => {
+      try {
+        const res = await fetch(`/api/live-page/${encodeURIComponent(liveRoomId)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            innerHtml,
+            pageBg: pageConfig.pageBg,
+            deviceWidth: pageConfig.deviceWidth,
+            count: mainBlocks.length,
+            title: pageConfig.headerTitle || 'Live Mobile View',
+          }),
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (!cancelled) {
+          setServerLiveReady(res.ok && contentType.includes('application/json'));
+        }
+      } catch {
+        if (!cancelled) {
+          setServerLiveReady(false);
+        }
+      }
+    };
+    void pushRoom();
+    return () => {
+      cancelled = true;
+    };
+  }, [liveRoomId, mainBlocks, pageConfig]);
+
+  const syncGitHubHtmlNow = useCallback(
+    async (force = false) => {
+      if (!isUnlocked || !token || !owner || !repo) return;
+      const html = generateStandaloneMobileHtml(mainBlocks, pageConfig);
+      if (!force && html === lastPushedHtmlRef.current) return;
+
+      if (ghSyncInFlightRef.current) {
+        ghPendingResyncRef.current = true;
+        return;
+      }
+
+      ghSyncInFlightRef.current = true;
+      setGhSyncStatus('syncing');
+      setGhSyncError(null);
+
+      try {
+        const res = await uploadTextFileToGitHub({
+          token,
+          owner,
+          repo,
+          branch: branch || 'main',
+          fullPath: 'live-page/index.html',
+          contentText: html,
+          knownSha: ghHtmlShaRef.current,
+          commitMessage:
+            mainBlocks.length === 0
+              ? 'Init blank live-page/index.html via GitCDN Studio'
+              : `Auto-sync ${mainBlocks.length} mobile block(s) to live-page/index.html`,
+        });
+        ghHtmlShaRef.current = res.sha;
+        lastPushedHtmlRef.current = html;
+        setGhSyncUrl(res.htmlUrl);
+        setGhSyncStatus('synced');
+      } catch (err) {
+        setGhSyncStatus('error');
+        setGhSyncError(err instanceof Error ? err.message : 'GitHub live HTML sync failed.');
+      } finally {
+        ghSyncInFlightRef.current = false;
+        if (ghPendingResyncRef.current) {
+          ghPendingResyncRef.current = false;
+          void syncGitHubHtmlNow(true);
+        }
+      }
+    },
+    [isUnlocked, token, owner, repo, branch, mainBlocks, pageConfig]
+  );
+
+  // Auto-commit HTML to GitHub whenever Mobile 2 changes or QR modal opens while connected
+  useEffect(() => {
+    if (!autoSyncGitHub || !isUnlocked || !token || !owner || !repo) return;
+    if (mainBlocks.length === 0 && !showQrModal) return;
+
+    const timer = window.setTimeout(() => {
+      void syncGitHubHtmlNow(false);
+    }, 750);
+    return () => window.clearTimeout(timer);
+  }, [autoSyncGitHub, isUnlocked, token, owner, repo, mainBlocks, pageConfig, showQrModal, syncGitHubHtmlNow]);
+
+  // Generate QR code image whenever QR modal opens or live URL updates
+  useEffect(() => {
+    if (!showQrModal || !liveMobileUrl) return;
+    let active = true;
+    QRCode.toDataURL(liveMobileUrl, {
+      width: 240,
+      margin: 2,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [showQrModal, liveMobileUrl]);
 
   const selectedDims = selectedBlock ? getCroppedPixelDimensions(selectedBlock) : null;
   const stageSelectedRot = selectedBlock
@@ -2593,9 +2750,23 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
 
               <button
                 type="button"
+                onClick={() => setShowQrModal(true)}
+                title="Scan QR to view real mobile live preview (starts blank, updates automatically)"
+                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                  showQrModal || ghSyncStatus === 'synced'
+                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                    : 'border-emerald-600/50 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300'
+                }`}
+              >
+                <QrCode className="h-3 w-3" />
+                QR Live
+              </button>
+
+              <button
+                type="button"
                 onClick={() => void handleCopyMobileHtml()}
                 disabled={mainBlocks.length === 0}
-                title="Copy Responsive Mobile HTML"
+                title="Copy Full Responsive Mobile HTML"
                 className="inline-flex items-center gap-0.5 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 {copiedHtml ? (
@@ -2811,6 +2982,204 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
           </div>
         </section>
       </div>
+
+      {/* LIVE MOBILE QR + AUTO GITHUB HTML SYNC MODAL */}
+      {showQrModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          onClick={() => setShowQrModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <QrCode className="h-4 w-4 text-emerald-600" />
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Real Mobile Live QR Sync
+                  </h3>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Scan QR on your phone first (blank page opens), then transfer images into Mobile 2 to see them live on phone.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowQrModal(false)}
+                aria-label="Close QR modal"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* QR Display */}
+            <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
+              {qrDataUrl ? (
+                <img
+                  src={qrDataUrl}
+                  alt="Mobile Live Preview QR Code"
+                  className="h-52 w-52 rounded-lg border border-slate-200 bg-white p-1"
+                />
+              ) : (
+                <div className="flex h-52 w-52 items-center justify-center rounded-lg border border-slate-200 bg-white">
+                  <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
+                </div>
+              )}
+
+              <div className="mt-3 flex w-full items-center gap-1.5">
+                <input
+                  type="text"
+                  readOnly
+                  value={liveMobileUrl}
+                  className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(liveMobileUrl);
+                    setCopiedLiveUrl(true);
+                    setTimeout(() => setCopiedLiveUrl(false), 1600);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                >
+                  {copiedLiveUrl ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                  {copiedLiveUrl ? 'Copied' : 'Copy'}
+                </button>
+                <a
+                  href={liveMobileUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-slate-800 dark:bg-blue-600"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Open
+                </a>
+              </div>
+            </div>
+
+            {/* Live Page & Auto GitHub Sync Controls */}
+            <div className="space-y-2.5 rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-slate-800 dark:text-slate-200">
+                  Phone Screen State
+                </span>
+                <span
+                  className={`font-mono text-[11px] font-medium ${
+                    mainBlocks.length === 0
+                      ? 'text-slate-500'
+                      : 'text-emerald-700 dark:text-emerald-400'
+                  }`}
+                >
+                  {mainBlocks.length === 0
+                    ? 'Blank Page Ready'
+                    : `Live (${mainBlocks.length} block${mainBlocks.length > 1 ? 's' : ''})`}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
+                <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-700 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={autoSyncGitHub}
+                    onChange={(e) => setAutoSyncGitHub(e.target.checked)}
+                    className="rounded border-slate-300 text-blue-600"
+                  />
+                  <span>Auto-push HTML to GitHub</span>
+                </label>
+
+                {isUnlocked && owner && repo ? (
+                  <button
+                    type="button"
+                    onClick={() => void syncGitHubHtmlNow(true)}
+                    disabled={ghSyncStatus === 'syncing'}
+                    className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+                  >
+                    {ghSyncStatus === 'syncing' ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3 w-3" />
+                    )}
+                    Push Now
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowQrModal(false);
+                      onNavigateVault();
+                    }}
+                    className="rounded bg-slate-900 px-2 py-1 text-[11px] font-medium text-white dark:bg-blue-600"
+                  >
+                    Connect GitHub
+                  </button>
+                )}
+              </div>
+
+              {isUnlocked && owner && repo && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="font-mono truncate">
+                    {owner}/{repo}/live-page/index.html
+                  </span>
+                  {ghSyncStatus === 'syncing' && (
+                    <span className="text-blue-600 dark:text-blue-400">Saving to GitHub...</span>
+                  )}
+                  {ghSyncStatus === 'synced' && ghSyncUrl && (
+                    <a
+                      href={ghSyncUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-medium text-emerald-700 underline dark:text-emerald-400"
+                    >
+                      Synced on GitHub
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {ghSyncError && (
+                <div className="rounded bg-red-50 px-2 py-1 text-[11px] text-red-700 dark:bg-red-950/40 dark:text-red-300">
+                  {ghSyncError}
+                </div>
+              )}
+
+              {hasLocalOnlyMainImages && (
+                <div className="rounded bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                  Note: Local device photos (blob URLs) won&apos;t load on another phone. Use GitHub, ImgBB, ImageKit, or Cloudinary images for live phone view.
+                </div>
+              )}
+
+              {typeof window !== 'undefined' && window.location.hostname.startsWith('ais-dev-') && (
+                <div className="rounded bg-blue-50 px-2 py-1.5 text-[11px] text-blue-800 dark:bg-blue-950/40 dark:text-blue-300">
+                  Tip: On your public Render/deployed URL, scanning with any phone camera opens immediately without login.
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setLiveRoomId(`pg-${Math.random().toString(36).slice(2, 8)}`);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+              >
+                <RefreshCw className="h-3 w-3" />
+                New Blank QR
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowQrModal(false)}
+                className="rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-blue-600"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

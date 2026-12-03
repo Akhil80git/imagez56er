@@ -398,6 +398,62 @@ export async function uploadImageToGitHub(params: {
   };
 }
 
+export async function uploadTextFileToGitHub(params: {
+  token: string;
+  owner: string;
+  repo: string;
+  branch: string;
+  fullPath: string;
+  contentText: string;
+  knownSha?: string | null;
+  commitMessage?: string;
+}): Promise<{ sha: string; htmlUrl: string; cdnUrl: string; rawUrl: string }> {
+  const { token, owner, repo, branch, fullPath, contentText, knownSha, commitMessage } = params;
+  const cleanPath = fullPath.replace(/^\/+/, '');
+  const base64 = textToBase64Utf8(contentText);
+
+  const attemptPut = async (shaToUse: string | null) =>
+    fetch(
+      `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodeRepoPath(cleanPath)}`,
+      {
+        method: 'PUT',
+        headers: {
+          ...getHeaders(token),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          message: commitMessage || `Live sync ${cleanPath} via GitCDN Studio`,
+          content: base64,
+          branch,
+          ...(shaToUse ? { sha: shaToUse } : {}),
+        }),
+      }
+    );
+
+  let sha = knownSha !== undefined ? knownSha : await getExistingFileSha(token, owner, repo, branch, cleanPath);
+  let res = await attemptPut(sha);
+
+  // Recover automatically if SHA changed remotely between updates
+  if (res.status === 409 || res.status === 422) {
+    sha = await getExistingFileSha(token, owner, repo, branch, cleanPath);
+    res = await attemptPut(sha);
+  }
+
+  if (!res.ok) {
+    throw new Error(await parseGitHubError(res));
+  }
+
+  const data = (await res.json()) as { content?: { sha?: string; html_url?: string } };
+  return {
+    sha: data.content?.sha ?? '',
+    htmlUrl:
+      data.content?.html_url ??
+      `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/blob/${encodeURIComponent(branch)}/${cleanPath}`,
+    cdnUrl: buildJsDelivrUrl(owner, repo, branch, cleanPath),
+    rawUrl: buildRawGitHubUrl(owner, repo, branch, cleanPath),
+  };
+}
+
 export async function deleteImageFromGitHub(params: {
   token: string;
   owner: string;
