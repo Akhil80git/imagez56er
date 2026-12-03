@@ -113,18 +113,18 @@ function renderLiveMobileViewerHtml(roomId: string, ghParam: string): string {
         var owner = encodeURIComponent(parts[0]);
         var repo = encodeURIComponent(parts[1]);
         var branch = encodeURIComponent(parts.slice(2).join('/'));
-        var apiUrl = 'https://api.github.com/repos/' + owner + '/' + repo + '/contents/live-page/index.html?ref=' + branch + '&_t=' + Date.now();
+        var apiUrl = '/api/gh-live?owner=' + owner + '&repo=' + repo + '&branch=' + branch + '&path=live-page%2Findex.html&lastSha=' + encodeURIComponent(lastGhSha) + '&_t=' + Date.now();
         var res = await fetch(apiUrl, { cache: 'no-store' });
         if (!res.ok) return;
         var json = await res.json();
-        if (!json || !json.content || json.sha === lastGhSha) return;
-        lastGhSha = json.sha;
-        var clean = String(json.content).replace(/\\s+/g, '');
-        var bin = atob(clean);
-        var bytes = new Uint8Array(bin.length);
-        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        var html = new TextDecoder().decode(bytes);
-        var match = html.match(/<body[^>]*>([\\s\\S]*?)<\\/body>/i);
+        if (!json || !json.changed || !json.html) return;
+        lastGhSha = json.commitSha || '';
+        var html = String(json.html);
+        var wMatch = html.match(/@media\s*\(min-width:\s*640px\)\s*\{\s*\.gitcdn-mobile-canvas\s*\{\s*max-width:\s*(\d+)px/i);
+        if (wMatch && wMatch[1]) {
+          document.documentElement.style.setProperty('--desktop-max-w', wMatch[1] + 'px');
+        }
+        var match = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
         var bodyContent = match ? match[1] : html;
         if (bodyContent.indexOf('<img') === -1) {
           root.innerHTML = '';
@@ -231,6 +231,79 @@ async function startServer() {
       title: room.title,
       innerHtml: room.innerHtml,
     });
+  });
+
+  app.get('/api/gh-live', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const owner = typeof req.query.owner === 'string' ? req.query.owner.trim() : '';
+    const repo = typeof req.query.repo === 'string' ? req.query.repo.trim() : '';
+    const branch = typeof req.query.branch === 'string' && req.query.branch.trim() ? req.query.branch.trim() : 'main';
+    const filePath =
+      typeof req.query.path === 'string' && req.query.path.trim()
+        ? req.query.path.replace(/^\/+/, '').trim()
+        : 'live-page/index.html';
+    const lastSha = typeof req.query.lastSha === 'string' ? req.query.lastSha.trim() : '';
+
+    if (
+      !/^[a-zA-Z0-9._-]{1,100}$/.test(owner) ||
+      !/^[a-zA-Z0-9._-]{1,100}$/.test(repo) ||
+      !/^[a-zA-Z0-9._/-]{1,200}$/.test(branch) ||
+      !/^[a-zA-Z0-9._/-]{1,200}$/.test(filePath) ||
+      branch.includes('..') ||
+      filePath.includes('..')
+    ) {
+      res.status(400).json({ error: 'Invalid repository parameters' });
+      return;
+    }
+
+    try {
+      const atomUrl = `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(branch)}.atom?_t=${Date.now()}`;
+      const atomRes = await fetch(atomUrl, {
+        cache: 'no-store',
+        headers: {
+          'User-Agent': 'GitCDN-Studio-LivePreview/1.0',
+          Accept: 'application/atom+xml, text/xml',
+        },
+      });
+
+      let commitSha = '';
+      if (atomRes.ok) {
+        const atomXml = await atomRes.text();
+        const match = atomXml.match(/Commit\/([0-9a-f]{40})/i);
+        if (match?.[1]) commitSha = match[1];
+      }
+
+      if (commitSha && lastSha && commitSha === lastSha) {
+        res.json({ ok: true, changed: false, commitSha });
+        return;
+      }
+
+      const refSeg = commitSha || encodeURIComponent(branch);
+      const encodedFile = filePath
+        .split('/')
+        .filter(Boolean)
+        .map((s) => encodeURIComponent(s))
+        .join('/');
+      const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${refSeg}/${encodedFile}?_t=${Date.now()}`;
+      const rawRes = await fetch(rawUrl, {
+        cache: 'no-store',
+        headers: { 'User-Agent': 'GitCDN-Studio-LivePreview/1.0' },
+      });
+
+      if (rawRes.status === 404) {
+        res.json({ ok: true, exists: false, changed: false, commitSha, html: '' });
+        return;
+      }
+      if (!rawRes.ok) {
+        res.status(502).json({ error: `Upstream raw returned ${rawRes.status}` });
+        return;
+      }
+
+      const html = await rawRes.text();
+      res.json({ ok: true, exists: true, changed: true, commitSha: commitSha || 'branch', html });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to fetch GitHub HTML.' });
+    }
   });
 
   app.get('/live/:id', (req, res) => {

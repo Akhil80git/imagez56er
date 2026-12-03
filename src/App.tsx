@@ -69,46 +69,74 @@ const LiveQueryViewer: React.FC<{ ghRef: string }> = ({ ghRef }) => {
   useEffect(() => {
     let active = true;
     let lastSha = '';
+    let lastHash = '';
+
+    const applyHtml = (html: string) => {
+      if (!active || !html) return;
+      const hash = `${html.length}:${html.slice(0, 80)}:${html.slice(-80)}`;
+      if (hash === lastHash) return;
+      lastHash = hash;
+
+      const bgMatch = html.match(/background:\s*([^;"}]+)/i);
+      if (bgMatch?.[1]) setPageBg(bgMatch[1].trim());
+
+      const wMatch = html.match(
+        /@media\s*\(min-width:\s*640px\)\s*\{\s*\.gitcdn-mobile-canvas\s*\{\s*max-width:\s*(\d+)px/i
+      );
+      if (wMatch?.[1]) setDesktopMaxW(Number(wMatch[1]));
+
+      const match = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+      const inner = match ? match[1] : html;
+      setBodyHtml(inner.includes('<img') ? inner : '');
+    };
 
     const poll = async () => {
       if (!ghRef) return;
       const parts = ghRef.split('/');
       if (parts.length < 3) return;
-      const owner = encodeURIComponent(parts[0]);
-      const repo = encodeURIComponent(parts[1]);
-      const branch = encodeURIComponent(parts.slice(2).join('/'));
+      const owner = parts[0];
+      const repo = parts[1];
+      const branch = parts.slice(2).join('/');
+
       try {
         const res = await fetch(
-          `https://api.github.com/repos/${owner}/${repo}/contents/live-page/index.html?ref=${branch}&_t=${Date.now()}`,
+          `/api/gh-live?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}&path=${encodeURIComponent('live-page/index.html')}&lastSha=${encodeURIComponent(lastSha)}&_t=${Date.now()}`,
           { cache: 'no-store' }
         );
-        if (!res.ok || !active) return;
-        const json = (await res.json()) as { content?: string; sha?: string };
-        if (!json.content || json.sha === lastSha) return;
-        lastSha = json.sha ?? '';
-        const clean = json.content.replace(/\s+/g, '');
-        const bin = atob(clean);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        const html = new TextDecoder().decode(bytes);
-
-        const bgMatch = html.match(/background:\s*([^;"}]+)/i);
-        if (bgMatch?.[1]) setPageBg(bgMatch[1].trim());
-        const wMatch = html.match(/max-width:\s*(\d+)px/i);
-        if (wMatch?.[1]) setDesktopMaxW(Number(wMatch[1]));
-
-        const match = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-        const inner = match ? match[1] : html;
-        if (active) {
-          setBodyHtml(inner.includes('<img') ? inner : '');
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
+          const json = (await res.json()) as {
+            ok?: boolean;
+            changed?: boolean;
+            commitSha?: string;
+            html?: string;
+          };
+          if (json.commitSha) lastSha = json.commitSha;
+          if (json.changed && json.html) {
+            applyHtml(json.html);
+          }
+          return;
         }
       } catch {
-        // ignore transient network error during polling
+        // fallback below if /api/gh-live endpoint is unavailable
+      }
+
+      try {
+        const rawRes = await fetch(
+          `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/live-page/index.html?_t=${Date.now()}`,
+          { cache: 'no-store' }
+        );
+        if (rawRes.ok) {
+          const html = await rawRes.text();
+          applyHtml(html);
+        }
+      } catch {
+        // ignore transient polling error
       }
     };
 
     void poll();
-    const timer = window.setInterval(() => void poll(), 2000);
+    const timer = window.setInterval(() => void poll(), 1500);
     return () => {
       active = false;
       window.clearInterval(timer);
