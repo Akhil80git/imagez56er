@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   Cloud,
   FolderGit2,
   Image as ImageIcon,
@@ -54,8 +55,9 @@ import { RepoLicenseView } from './components/RepoLicenseView';
 import { BulkUploaderView } from './components/BulkUploaderView';
 import { AssetLibraryView } from './components/AssetLibraryView';
 import { ExternalHostView } from './components/ExternalHostView';
+import { BandwidthMonitorView } from './components/BandwidthMonitorView';
 
-type ActiveTab = 'upload' | 'library' | 'repo' | 'vault' | ExternalProviderId;
+type ActiveTab = 'upload' | 'library' | 'repo' | 'vault' | 'analytics' | ExternalProviderId;
 
 export default function App() {
   const [darkMode, setDarkMode] = useState<boolean>(() => {
@@ -202,11 +204,21 @@ export default function App() {
         if (targetOwner && targetRepo) {
           await syncRepoData(plainToken, targetOwner, targetRepo, targetBranch);
           setActiveTab((curr) =>
-            curr === 'imgbb' || curr === 'imagekit' || curr === 'cloudinary' ? curr : 'upload'
+            curr === 'imgbb' ||
+            curr === 'imagekit' ||
+            curr === 'cloudinary' ||
+            curr === 'analytics'
+              ? curr
+              : 'upload'
           );
         } else {
           setActiveTab((curr) =>
-            curr === 'imgbb' || curr === 'imagekit' || curr === 'cloudinary' ? curr : 'repo'
+            curr === 'imgbb' ||
+            curr === 'imagekit' ||
+            curr === 'cloudinary' ||
+            curr === 'analytics'
+              ? curr
+              : 'repo'
           );
         }
       } catch (err) {
@@ -482,13 +494,15 @@ export default function App() {
         ? 'CDN Library'
         : activeTab === 'repo'
           ? 'Repository & MIT License'
-          : activeTab === 'imgbb'
-            ? 'ImgBB Direct Host'
-            : activeTab === 'imagekit'
-              ? 'ImageKit CDN'
-              : activeTab === 'cloudinary'
-                ? 'Cloudinary CDN'
-                : 'Encrypted Token Vault';
+          : activeTab === 'analytics'
+            ? 'Bandwidth Monitor (Trial)'
+            : activeTab === 'imgbb'
+              ? 'ImgBB Direct Host'
+              : activeTab === 'imagekit'
+                ? 'ImageKit CDN'
+                : activeTab === 'cloudinary'
+                  ? 'Cloudinary CDN'
+                  : 'Encrypted Token Vault';
 
   const isExternalTab =
     activeTab === 'imgbb' || activeTab === 'imagekit' || activeTab === 'cloudinary';
@@ -585,6 +599,19 @@ export default function App() {
 
           <div>
             <div className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              Analytics (Trial)
+            </div>
+            <div className="space-y-1">
+              {renderNavButton({
+                id: 'analytics',
+                label: 'Bandwidth Monitor',
+                icon: Activity,
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
               Security
             </div>
             <div className="space-y-1">
@@ -660,9 +687,11 @@ export default function App() {
               <span className="hidden text-slate-400 sm:inline">
                 {isExternalTab
                   ? 'Free Image Hosts'
-                  : prefs.owner && prefs.repo && isUnlocked
-                    ? `${prefs.owner}/${prefs.repo}`
-                    : 'Workspace'}
+                  : activeTab === 'analytics'
+                    ? 'Analytics'
+                    : prefs.owner && prefs.repo && isUnlocked
+                      ? `${prefs.owner}/${prefs.repo}`
+                      : 'Workspace'}
               </span>
               <span className="hidden text-slate-300 sm:inline dark:text-slate-700">/</span>
               <h1 className="font-semibold text-slate-900 truncate dark:text-slate-100">
@@ -807,6 +836,20 @@ export default function App() {
                 onClearHosts={handleClearHosts}
                 onAddHistoryRecords={handleAddExternalHistory}
                 onDeleteHistoryRecord={handleDeleteExternalHistory}
+              />
+            )}
+
+            {activeTab === 'analytics' && (
+              <BandwidthMonitorView
+                owner={prefs.owner}
+                repo={prefs.repo}
+                branch={prefs.branch}
+                images={images}
+                externalHistory={externalHistory}
+                hostsVaultMeta={hostsVaultMeta}
+                hostCredentials={hostCredentials}
+                isHostsUnlocked={isHostsUnlocked}
+                onUnlockHosts={handleUnlockHosts}
               />
             )}
           </div>
