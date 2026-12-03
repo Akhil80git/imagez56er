@@ -171,7 +171,7 @@ export function computeFreeCanvasHeightPx(
   const isDesktop = config.deviceWidth >= 768;
   const minH = isDesktop
     ? Math.round(config.deviceWidth * 0.56)
-    : Math.round(config.deviceWidth * 1.65);
+    : Math.round(config.deviceWidth * 2.15);
   if (blocks.length === 0) return minH;
   const headerOffset = config.showHeaderBar ? 44 : 0;
   let maxBottom = headerOffset;

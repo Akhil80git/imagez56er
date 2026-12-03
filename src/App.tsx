@@ -65,7 +65,14 @@ const LiveQueryViewer: React.FC<{ ghRef: string; ghPath?: string }> = ({
   ghRef,
   ghPath = 'live-page/index.html',
 }) => {
-  const [bodyHtml, setBodyHtml] = useState<string>('');
+  const cacheKey = `gitcdn_live_cache:${ghRef}:${ghPath}`;
+  const [bodyHtml, setBodyHtml] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem(cacheKey) || '';
+    } catch {
+      return '';
+    }
+  });
   const [pageBg, setPageBg] = useState<string>('#ffffff');
   const [desktopMaxW, setDesktopMaxW] = useState<number>(390);
 
@@ -73,6 +80,7 @@ const LiveQueryViewer: React.FC<{ ghRef: string; ghPath?: string }> = ({
     let active = true;
     let lastSha = '';
     let lastHash = '';
+    let lastFetchAt = 0;
 
     const applyHtml = (html: string) => {
       if (!active || !html) return;
@@ -90,20 +98,31 @@ const LiveQueryViewer: React.FC<{ ghRef: string; ghPath?: string }> = ({
 
       const match = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
       const inner = match ? match[1] : html;
-      setBodyHtml(inner.includes('<img') ? inner : '');
+      const nextBody = inner.includes('<img') ? inner : '';
+      setBodyHtml(nextBody);
+      try {
+        if (nextBody) {
+          sessionStorage.setItem(cacheKey, nextBody);
+        } else {
+          sessionStorage.removeItem(cacheKey);
+        }
+      } catch {
+        // ignore storage errors
+      }
     };
 
-    const poll = async () => {
+    const fetchOnce = async () => {
       if (!ghRef) return;
       const parts = ghRef.split('/');
       if (parts.length < 3) return;
       const owner = parts[0];
       const repo = parts[1];
       const branch = parts.slice(2).join('/');
+      lastFetchAt = Date.now();
 
       try {
         const res = await fetch(
-          `/api/gh-live?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}&path=${encodeURIComponent(ghPath)}&lastSha=${encodeURIComponent(lastSha)}&_t=${Date.now()}`,
+          `/api/gh-live?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}&path=${encodeURIComponent(ghPath)}&lastSha=${encodeURIComponent(lastSha)}`,
           { cache: 'no-store' }
         );
         const contentType = res.headers.get('content-type') || '';
@@ -131,7 +150,7 @@ const LiveQueryViewer: React.FC<{ ghRef: string; ghPath?: string }> = ({
           .map((s) => encodeURIComponent(s))
           .join('/');
         const rawRes = await fetch(
-          `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${cleanPath}?_t=${Date.now()}`,
+          `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${cleanPath}`,
           { cache: 'no-store' }
         );
         if (rawRes.ok) {
@@ -139,17 +158,26 @@ const LiveQueryViewer: React.FC<{ ghRef: string; ghPath?: string }> = ({
           applyHtml(html);
         }
       } catch {
-        // ignore transient polling error
+        // ignore transient network error
       }
     };
 
-    void poll();
-    const timer = window.setInterval(() => void poll(), 1500);
+    void fetchOnce();
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastFetchAt < 20000) return;
+      void fetchOnce();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
     return () => {
       active = false;
-      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
     };
-  }, [ghRef, ghPath]);
+  }, [ghRef, ghPath, cacheKey]);
 
   return (
     <div style={{ background: pageBg }} className="min-h-dvh w-full">
@@ -170,7 +198,8 @@ const LiveQueryViewer: React.FC<{ ghRef: string; ghPath?: string }> = ({
 
 export default function App() {
   const params = new URLSearchParams(window.location.search);
-  const liveId = params.get('live');
+  const pathMatch = window.location.pathname.match(/^\/live\/([a-zA-Z0-9_-]{2,64})\/?$/);
+  const liveId = params.get('live') || pathMatch?.[1] || null;
   const ghRef = params.get('gh') ?? '';
   const ghPath = params.get('p') || 'live-page/index.html';
 

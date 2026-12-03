@@ -128,6 +128,8 @@ function renderLiveMobileViewerHtml(
         }
       }
 
+      var lastCheckAt = 0;
+
       async function pollGitHubFallback() {
         if (!ghRef) return;
         var parts = ghRef.split('/');
@@ -135,7 +137,7 @@ function renderLiveMobileViewerHtml(
         var owner = encodeURIComponent(parts[0]);
         var repo = encodeURIComponent(parts[1]);
         var branch = encodeURIComponent(parts.slice(2).join('/'));
-        var apiUrl = '/api/gh-live?owner=' + owner + '&repo=' + repo + '&branch=' + branch + '&path=' + encodeURIComponent(ghPath) + '&lastSha=' + encodeURIComponent(lastGhSha) + '&_t=' + Date.now();
+        var apiUrl = '/api/gh-live?owner=' + owner + '&repo=' + repo + '&branch=' + branch + '&path=' + encodeURIComponent(ghPath) + '&lastSha=' + encodeURIComponent(lastGhSha);
         var res = await fetch(apiUrl, { cache: 'no-store' });
         if (!res.ok) return;
         var json = await res.json();
@@ -156,8 +158,9 @@ function renderLiveMobileViewerHtml(
       }
 
       async function tick() {
+        lastCheckAt = Date.now();
         try {
-          var res = await fetch('/api/live-page/' + encodeURIComponent(roomId) + '/state?_t=' + Date.now(), {
+          var res = await fetch('/api/live-page/' + encodeURIComponent(roomId) + '/state', {
             cache: 'no-store'
           });
           if (res.ok) {
@@ -169,7 +172,7 @@ function renderLiveMobileViewerHtml(
             }
           }
           serverMissCount++;
-          if (serverMissCount >= 2 && ghRef) {
+          if (ghRef) {
             await pollGitHubFallback();
           }
         } catch (err) {
@@ -180,7 +183,13 @@ function renderLiveMobileViewerHtml(
       }
 
       tick();
-      setInterval(tick, 1100);
+      function onFocusOrVisible() {
+        if (document.visibilityState !== 'visible') return;
+        if (Date.now() - lastCheckAt < 15000) return;
+        tick();
+      }
+      document.addEventListener('visibilitychange', onFocusOrVisible);
+      window.addEventListener('focus', onFocusOrVisible);
     })();
   </script>
 </body>

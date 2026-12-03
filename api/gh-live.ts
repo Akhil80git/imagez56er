@@ -27,9 +27,10 @@ function isSafePath(val: string): boolean {
 }
 
 export default async function handler(req: VercelReq, res: VercelRes) {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=5, stale-while-revalidate=25');
 
   if (req.method !== 'GET') {
+    res.setHeader('Cache-Control', 'no-store');
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }

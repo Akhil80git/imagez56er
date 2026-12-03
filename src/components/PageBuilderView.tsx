@@ -42,6 +42,7 @@ import {
   Smartphone,
   Sun,
   Trash2,
+  UploadCloud,
   X,
 } from 'lucide-react';
 import {
@@ -122,6 +123,28 @@ type ViewportMode = 'mobile' | 'desktop';
 
 const PAGES_STORAGE_KEY = 'gitcdn_studio_pages_v1';
 const ACTIVE_PAGE_STORAGE_KEY = 'gitcdn_studio_active_page_v1';
+const SYNCED_HASHES_STORAGE_KEY = 'gitcdn_studio_synced_hashes_v1';
+
+function hashPageHtml(text: string): string {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) {
+    h = ((h << 5) + h) ^ text.charCodeAt(i);
+  }
+  return `${text.length}:${(h >>> 0).toString(36)}`;
+}
+
+function loadSyncedHashes(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(SYNCED_HASHES_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, string>;
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {};
+}
 
 const DEFAULT_MOBILE_CONFIG: MobilePageConfig = {
   deviceWidth: 390,
@@ -400,19 +423,20 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
   const [isSavingToGitHub, setIsSavingToGitHub] = useState<boolean>(false);
   const [savedCdnNotice, setSavedCdnNotice] = useState<string | null>(null);
 
-  // Live QR Preview + Auto GitHub HTML Sync (unique per page slug!)
-  const [serverLiveReady, setServerLiveReady] = useState<boolean>(true);
+  // Live QR Preview + Manual GitHub HTML Sync (zero background/edit requests)
+  const [serverLiveReady, setServerLiveReady] = useState<boolean>(false);
   const [showQrModal, setShowQrModal] = useState<boolean>(false);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copiedLiveUrl, setCopiedLiveUrl] = useState<boolean>(false);
-  const [autoSyncGitHub, setAutoSyncGitHub] = useState<boolean>(true);
+  const [syncedHashes, setSyncedHashes] = useState<Record<string, string>>(() =>
+    loadSyncedHashes()
+  );
   const [ghSyncStatus, setGhSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const [ghSyncUrl, setGhSyncUrl] = useState<string>('');
   const [ghSyncError, setGhSyncError] = useState<string | null>(null);
   const ghHtmlShaRef = useRef<string | null>(null);
   const ghSyncInFlightRef = useRef<boolean>(false);
-  const ghPendingResyncRef = useRef<boolean>(false);
-  const lastPushedHtmlRef = useRef<string>('');
+  const serverLiveCheckedRef = useRef<'unknown' | 'ready' | 'unavailable'>('unknown');
   const isSwitchingPageRef = useRef<boolean>(false);
 
   // Interactive crop drag state (Left Workbench)
@@ -508,10 +532,17 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     [buildPageLiveUrl, activePage.slug]
   );
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(SYNCED_HASHES_STORAGE_KEY, JSON.stringify(syncedHashes));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [syncedHashes]);
+
   const loadSavedPageIntoEditor = (pg: SavedPageRecord) => {
     isSwitchingPageRef.current = true;
     ghHtmlShaRef.current = null;
-    lastPushedHtmlRef.current = '';
     setGhSyncStatus('idle');
     setGhSyncUrl('');
     setGhSyncError(null);
@@ -1455,43 +1486,138 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     [mobileBlocks, desktopBlocks]
   );
 
-  // Sync active page to its OWN live room slug on server
-  useEffect(() => {
-    let cancelled = false;
-    const innerHtml = generateResponsivePageHtml({
-      mobileBlocks,
-      mobileConfig,
-      desktopBlocks,
-      desktopConfig,
-    });
-    const pushRoom = async () => {
-      try {
-        const res = await fetch(`/api/live-page/${encodeURIComponent(activePage.slug)}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            innerHtml,
-            pageBg: activeConfig.pageBg,
-            deviceWidth: mobileConfig.deviceWidth,
-            count: totalCombinedBlocks,
-            title: activePage.name || 'Live Page',
-          }),
-        });
-        const contentType = res.headers.get('content-type') || '';
-        if (!cancelled) {
-          setServerLiveReady(res.ok && contentType.includes('application/json'));
-        }
-      } catch {
-        if (!cancelled) {
+  const currentStandaloneHtml = useMemo(
+    () =>
+      generateStandaloneResponsiveHtml({
+        mobileBlocks,
+        mobileConfig,
+        desktopBlocks,
+        desktopConfig,
+      }),
+    [mobileBlocks, mobileConfig, desktopBlocks, desktopConfig]
+  );
+
+  const currentHtmlHash = useMemo(
+    () => hashPageHtml(currentStandaloneHtml),
+    [currentStandaloneHtml]
+  );
+
+  const isCurrentPageSynced = syncedHashes[activePage.id] === currentHtmlHash;
+
+  // Manual Sync ONLY: pushes finished HTML to GitHub (and Express live room if running) ONLY when user clicks Sync
+  const handleSyncPageNow = useCallback(async () => {
+    if (ghSyncInFlightRef.current) return;
+
+    if (!isUnlocked || !token || !owner || !repo) {
+      // If running on local Express without GitHub connected, still allow syncing the Express live room
+      if (serverLiveCheckedRef.current !== 'unavailable') {
+        try {
+          const innerHtml = generateResponsivePageHtml({
+            mobileBlocks,
+            mobileConfig,
+            desktopBlocks,
+            desktopConfig,
+          });
+          const res = await fetch(`/api/live-page/${encodeURIComponent(activePage.slug)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              innerHtml,
+              pageBg: activeConfig.pageBg,
+              deviceWidth: mobileConfig.deviceWidth,
+              count: totalCombinedBlocks,
+              title: activePage.name || 'Live Page',
+            }),
+          });
+          const contentType = res.headers.get('content-type') || '';
+          if (res.ok && contentType.includes('application/json')) {
+            serverLiveCheckedRef.current = 'ready';
+            setServerLiveReady(true);
+            setSyncedHashes((prev) => ({ ...prev, [activePage.id]: currentHtmlHash }));
+            setGhSyncStatus('synced');
+            return;
+          }
+          serverLiveCheckedRef.current = 'unavailable';
+          setServerLiveReady(false);
+        } catch {
+          serverLiveCheckedRef.current = 'unavailable';
           setServerLiveReady(false);
         }
       }
-    };
-    void pushRoom();
-    return () => {
-      cancelled = true;
-    };
+      onNavigateVault();
+      return;
+    }
+
+    ghSyncInFlightRef.current = true;
+    setGhSyncStatus('syncing');
+    setGhSyncError(null);
+    const ghFilePath = `live-page/${activePage.slug}/index.html`;
+
+    try {
+      // Best-effort local Express room update only if Express is available
+      if (serverLiveCheckedRef.current !== 'unavailable') {
+        try {
+          const innerHtml = generateResponsivePageHtml({
+            mobileBlocks,
+            mobileConfig,
+            desktopBlocks,
+            desktopConfig,
+          });
+          const roomRes = await fetch(`/api/live-page/${encodeURIComponent(activePage.slug)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              innerHtml,
+              pageBg: activeConfig.pageBg,
+              deviceWidth: mobileConfig.deviceWidth,
+              count: totalCombinedBlocks,
+              title: activePage.name || 'Live Page',
+            }),
+          });
+          const ct = roomRes.headers.get('content-type') || '';
+          if (roomRes.ok && ct.includes('application/json')) {
+            serverLiveCheckedRef.current = 'ready';
+            setServerLiveReady(true);
+          } else {
+            serverLiveCheckedRef.current = 'unavailable';
+            setServerLiveReady(false);
+          }
+        } catch {
+          serverLiveCheckedRef.current = 'unavailable';
+          setServerLiveReady(false);
+        }
+      }
+
+      const res = await uploadTextFileToGitHub({
+        token,
+        owner,
+        repo,
+        branch: branch || 'main',
+        fullPath: ghFilePath,
+        contentText: currentStandaloneHtml,
+        knownSha: ghHtmlShaRef.current,
+        commitMessage:
+          totalCombinedBlocks === 0
+            ? `Init ${ghFilePath} (${activePage.name})`
+            : `Sync "${activePage.name}" (M:${mobileBlocks.length}, D:${desktopBlocks.length}) to ${ghFilePath}`,
+      });
+      ghHtmlShaRef.current = res.sha;
+      setGhSyncUrl(res.htmlUrl);
+      setGhSyncStatus('synced');
+      setSyncedHashes((prev) => ({ ...prev, [activePage.id]: currentHtmlHash }));
+    } catch (err) {
+      setGhSyncStatus('error');
+      setGhSyncError(err instanceof Error ? err.message : 'GitHub live HTML sync failed.');
+    } finally {
+      ghSyncInFlightRef.current = false;
+    }
   }, [
+    isUnlocked,
+    token,
+    owner,
+    repo,
+    branch,
+    activePage.id,
     activePage.slug,
     activePage.name,
     mobileBlocks,
@@ -1500,97 +1626,9 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     desktopConfig,
     activeConfig.pageBg,
     totalCombinedBlocks,
-  ]);
-
-  // Push active page's OWN HTML file to live-page/<slug>/index.html on GitHub
-  const syncGitHubHtmlNow = useCallback(
-    async (force = false) => {
-      if (!isUnlocked || !token || !owner || !repo) return;
-      const html = generateStandaloneResponsiveHtml({
-        mobileBlocks,
-        mobileConfig,
-        desktopBlocks,
-        desktopConfig,
-      });
-      if (!force && html === lastPushedHtmlRef.current) return;
-
-      if (ghSyncInFlightRef.current) {
-        ghPendingResyncRef.current = true;
-        return;
-      }
-
-      ghSyncInFlightRef.current = true;
-      setGhSyncStatus('syncing');
-      setGhSyncError(null);
-      const ghFilePath = `live-page/${activePage.slug}/index.html`;
-
-      try {
-        const res = await uploadTextFileToGitHub({
-          token,
-          owner,
-          repo,
-          branch: branch || 'main',
-          fullPath: ghFilePath,
-          contentText: html,
-          knownSha: ghHtmlShaRef.current,
-          commitMessage:
-            totalCombinedBlocks === 0
-              ? `Init ${ghFilePath} (${activePage.name})`
-              : `Sync "${activePage.name}" (M:${mobileBlocks.length}, D:${desktopBlocks.length}) to ${ghFilePath}`,
-        });
-        ghHtmlShaRef.current = res.sha;
-        lastPushedHtmlRef.current = html;
-        setGhSyncUrl(res.htmlUrl);
-        setGhSyncStatus('synced');
-      } catch (err) {
-        setGhSyncStatus('error');
-        setGhSyncError(err instanceof Error ? err.message : 'GitHub live HTML sync failed.');
-      } finally {
-        ghSyncInFlightRef.current = false;
-        if (ghPendingResyncRef.current) {
-          ghPendingResyncRef.current = false;
-          void syncGitHubHtmlNow(true);
-        }
-      }
-    },
-    [
-      isUnlocked,
-      token,
-      owner,
-      repo,
-      branch,
-      activePage.slug,
-      activePage.name,
-      mobileBlocks,
-      mobileConfig,
-      desktopBlocks,
-      desktopConfig,
-      totalCombinedBlocks,
-    ]
-  );
-
-  useEffect(() => {
-    if (!autoSyncGitHub || !isUnlocked || !token || !owner || !repo) return;
-    if (totalCombinedBlocks === 0 && !showQrModal) return;
-
-    const timer = window.setTimeout(() => {
-      void syncGitHubHtmlNow(false);
-    }, 850);
-    return () => window.clearTimeout(timer);
-  }, [
-    autoSyncGitHub,
-    isUnlocked,
-    token,
-    owner,
-    repo,
-    activePage.slug,
-    mobileBlocks,
-    mobileConfig,
-    desktopBlocks,
-    desktopConfig,
-    totalCombinedBlocks,
-    showQrModal,
-    syncGitHubHtmlNow,
+    currentStandaloneHtml,
+    currentHtmlHash,
+    onNavigateVault,
   ]);
 
   useEffect(() => {
@@ -3177,6 +3215,37 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
 
             <button
               type="button"
+              onClick={() => void handleSyncPageNow()}
+              disabled={ghSyncStatus === 'syncing'}
+              title={
+                isCurrentPageSynced
+                  ? 'Page GitHub par synced hai (dobara sync karne ke liye click karein)'
+                  : 'Page banne ke baad GitHub par ek click me sync karein'
+              }
+              className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[10px] font-semibold transition-colors ${
+                ghSyncStatus === 'syncing'
+                  ? 'border-blue-600 bg-blue-600 text-white'
+                  : isCurrentPageSynced
+                    ? 'border-emerald-600/60 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300'
+                    : 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+              }`}
+            >
+              {ghSyncStatus === 'syncing' ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : isCurrentPageSynced ? (
+                <Check className="h-3 w-3" />
+              ) : (
+                <UploadCloud className="h-3 w-3" />
+              )}
+              {ghSyncStatus === 'syncing'
+                ? 'Syncing...'
+                : isCurrentPageSynced
+                  ? 'Synced'
+                  : 'Sync Page'}
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 navigator.clipboard.writeText(liveMobileUrl);
                 setCopiedPageId(activePage.id);
@@ -3198,12 +3267,12 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
               onClick={() => setShowQrModal(true)}
               title="Show QR code & live URL for this page"
               className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-semibold ${
-                showQrModal || ghSyncStatus === 'synced'
+                showQrModal
                   ? 'border-emerald-600 bg-emerald-600 text-white'
-                  : 'border-emerald-600/50 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
               }`}
             >
-              <QrCode className="h-3 w-3" />
+              <QrCode className="h-3 w-3 text-emerald-600" />
               QR Live
             </button>
 
@@ -3223,6 +3292,19 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
             </button>
           </div>
         </div>
+
+        {ghSyncError && !showQrModal && (
+          <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[11px] text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+            <span className="truncate">{ghSyncError}</span>
+            <button
+              type="button"
+              onClick={() => setGhSyncError(null)}
+              className="shrink-0 font-semibold underline"
+            >
+              Close
+            </button>
+          </div>
+        )}
 
         {/* 2. COMPACT CANVAS CONTROLS BAR (Width, BG, Gap, Layering, Rows/Stack, Preview, PNG) */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900">
@@ -3405,24 +3487,24 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
 
         {/* 3. SINGLE CANVAS AREA (1 Phone for Mobile OR 1 Browser Frame for Desktop) */}
         {viewportMode === 'mobile' ? (
-          <section className="flex min-h-0 flex-1 flex-col rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex min-h-0 flex-1 items-stretch justify-center overflow-hidden">
+          <section className="flex min-h-0 flex-1 flex-col overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex min-h-[700px] flex-1 items-stretch justify-center">
               <div
                 style={{ maxWidth: `${mobileConfig.deviceWidth}px` }}
-                className="flex h-full min-h-[520px] w-full flex-col overflow-hidden rounded-[32px] border-[6px] border-slate-900 bg-slate-900 shadow-lg dark:border-slate-700"
+                className="flex min-h-[700px] w-full flex-1 flex-col overflow-hidden rounded-[26px] border-[4px] border-slate-900 bg-slate-900 shadow-lg dark:border-slate-700"
               >
-                <div className="flex h-7 shrink-0 items-center justify-between bg-slate-900 px-5 text-[10px] font-medium text-slate-200">
-                  <span className="font-mono truncate max-w-[110px]">
+                <div className="flex h-5 shrink-0 items-center justify-between bg-slate-900 px-4 text-[10px] font-medium text-slate-200">
+                  <span className="font-mono truncate max-w-[120px]">
                     {cleanPreview ? 'Preview' : activePage.name}
                   </span>
-                  <div className="h-2.5 w-16 rounded-full bg-slate-950" />
+                  <div className="h-2 w-14 rounded-full bg-slate-950" />
                   <span className="font-mono tabular-nums">{mobileConfig.deviceWidth}w</span>
                 </div>
 
                 {renderSingleCanvas()}
 
-                <div className="flex h-4 shrink-0 items-center justify-center bg-slate-900">
-                  <div className="h-1 w-20 rounded-full bg-slate-700" />
+                <div className="flex h-3 shrink-0 items-center justify-center bg-slate-900">
+                  <div className="h-1 w-16 rounded-full bg-slate-700" />
                 </div>
               </div>
             </div>
@@ -3511,6 +3593,15 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
               {filteredHistoryPages.map((pg) => {
                 const pageUrl = buildPageLiveUrl(pg.slug);
                 const isCurrent = pg.id === activePageId;
+                const pgHash = hashPageHtml(
+                  generateStandaloneResponsiveHtml({
+                    mobileBlocks: pg.mobileBlocks,
+                    mobileConfig: pg.mobileConfig,
+                    desktopBlocks: pg.desktopBlocks,
+                    desktopConfig: pg.desktopConfig,
+                  })
+                );
+                const isPgSynced = syncedHashes[pg.id] === pgHash;
                 return (
                   <div
                     key={pg.id}
@@ -3531,6 +3622,15 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                             Active
                           </span>
                         )}
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                            isPgSynced
+                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                          }`}
+                        >
+                          {isPgSynced ? 'Synced' : 'Local Draft'}
+                        </span>
                         <span className="font-mono text-[10px] text-slate-500">
                           M:{pg.mobileBlocks.length} · D:{pg.desktopBlocks.length}
                         </span>
@@ -3694,29 +3794,40 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
               </div>
 
               <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
-                <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-700 dark:text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={autoSyncGitHub}
-                    onChange={(e) => setAutoSyncGitHub(e.target.checked)}
-                    className="rounded border-slate-300 text-blue-600"
-                  />
-                  <span>Auto-push HTML to GitHub</span>
-                </label>
+                <div className="text-[11px]">
+                  <div className="font-medium text-slate-800 dark:text-slate-200">
+                    Manual GitHub Sync
+                  </div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                    {isCurrentPageSynced
+                      ? 'Latest design GitHub par synced hai.'
+                      : 'Page edit complete hone par Sync dabaye — bina zaroorat request nahi jayegi.'}
+                  </div>
+                </div>
 
                 {isUnlocked && owner && repo ? (
                   <button
                     type="button"
-                    onClick={() => void syncGitHubHtmlNow(true)}
+                    onClick={() => void handleSyncPageNow()}
                     disabled={ghSyncStatus === 'syncing'}
-                    className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+                    className={`inline-flex shrink-0 items-center gap-1 rounded px-2.5 py-1 text-[11px] font-semibold ${
+                      isCurrentPageSynced
+                        ? 'border border-emerald-600/50 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                        : 'bg-blue-600 text-white hover:bg-blue-700'
+                    }`}
                   >
                     {ghSyncStatus === 'syncing' ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : isCurrentPageSynced ? (
+                      <Check className="h-3 w-3" />
                     ) : (
                       <RefreshCw className="h-3 w-3" />
                     )}
-                    Push Now
+                    {ghSyncStatus === 'syncing'
+                      ? 'Syncing...'
+                      : isCurrentPageSynced
+                        ? 'Synced'
+                        : 'Sync Now'}
                   </button>
                 ) : (
                   <button
@@ -3725,7 +3836,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                       setShowQrModal(false);
                       onNavigateVault();
                     }}
-                    className="rounded bg-slate-900 px-2 py-1 text-[11px] font-medium text-white dark:bg-blue-600"
+                    className="shrink-0 rounded bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white dark:bg-blue-600"
                   >
                     Connect GitHub
                   </button>
@@ -3740,15 +3851,16 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                   {ghSyncStatus === 'syncing' && (
                     <span className="text-blue-600 dark:text-blue-400">Saving to GitHub...</span>
                   )}
-                  {ghSyncStatus === 'synced' && ghSyncUrl && (
-                    <a
-                      href={ghSyncUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-medium text-emerald-700 underline dark:text-emerald-400"
-                    >
-                      Synced on GitHub
-                    </a>
+                  {isCurrentPageSynced && (
+                    <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                      {ghSyncUrl ? (
+                        <a href={ghSyncUrl} target="_blank" rel="noreferrer" className="underline">
+                          Synced on GitHub
+                        </a>
+                      ) : (
+                        'Synced on GitHub'
+                      )}
+                    </span>
                   )}
                 </div>
               )}
