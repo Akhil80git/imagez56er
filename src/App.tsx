@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
   Cloud,
   FolderGit2,
   Image as ImageIcon,
@@ -10,6 +9,7 @@ import {
   Menu,
   Moon,
   Scale,
+  Smartphone,
   Sparkles,
   Sun,
   UploadCloud,
@@ -55,9 +55,9 @@ import { RepoLicenseView } from './components/RepoLicenseView';
 import { BulkUploaderView } from './components/BulkUploaderView';
 import { AssetLibraryView } from './components/AssetLibraryView';
 import { ExternalHostView } from './components/ExternalHostView';
-import { BandwidthMonitorView } from './components/BandwidthMonitorView';
+import { PageBuilderView } from './components/PageBuilderView';
 
-type ActiveTab = 'upload' | 'library' | 'repo' | 'vault' | 'analytics' | ExternalProviderId;
+type ActiveTab = 'upload' | 'library' | 'repo' | 'vault' | 'page' | ExternalProviderId;
 
 export default function App() {
   const [darkMode, setDarkMode] = useState<boolean>(() => {
@@ -207,7 +207,7 @@ export default function App() {
             curr === 'imgbb' ||
             curr === 'imagekit' ||
             curr === 'cloudinary' ||
-            curr === 'analytics'
+            curr === 'page'
               ? curr
               : 'upload'
           );
@@ -216,7 +216,7 @@ export default function App() {
             curr === 'imgbb' ||
             curr === 'imagekit' ||
             curr === 'cloudinary' ||
-            curr === 'analytics'
+            curr === 'page'
               ? curr
               : 'repo'
           );
@@ -494,8 +494,8 @@ export default function App() {
         ? 'CDN Library'
         : activeTab === 'repo'
           ? 'Repository & MIT License'
-          : activeTab === 'analytics'
-            ? 'Bandwidth Monitor (Trial)'
+          : activeTab === 'page'
+            ? 'Page'
             : activeTab === 'imgbb'
               ? 'ImgBB Direct Host'
               : activeTab === 'imagekit'
@@ -599,13 +599,13 @@ export default function App() {
 
           <div>
             <div className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-              Analytics (Trial)
+              Mobile Designer
             </div>
             <div className="space-y-1">
               {renderNavButton({
-                id: 'analytics',
-                label: 'Bandwidth Monitor',
-                icon: Activity,
+                id: 'page',
+                label: 'Page',
+                icon: Smartphone,
               })}
             </div>
           </div>
@@ -687,8 +687,8 @@ export default function App() {
               <span className="hidden text-slate-400 sm:inline">
                 {isExternalTab
                   ? 'Free Image Hosts'
-                  : activeTab === 'analytics'
-                    ? 'Analytics'
+                  : activeTab === 'page'
+                    ? 'Mobile Designer'
                     : prefs.owner && prefs.repo && isUnlocked
                       ? `${prefs.owner}/${prefs.repo}`
                       : 'Workspace'}
@@ -743,7 +743,7 @@ export default function App() {
 
         {/* Scrollable Viewport Body */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
-          <div className="mx-auto max-w-6xl">
+          <div className={`mx-auto ${activeTab === 'page' ? 'max-w-7xl' : 'max-w-6xl'}`}>
             {activeTab === 'vault' && (
               <TokenVaultView
                 vaultMeta={vaultMeta}
@@ -839,17 +839,17 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'analytics' && (
-              <BandwidthMonitorView
+            {activeTab === 'page' && (
+              <PageBuilderView
+                isUnlocked={isUnlocked}
+                token={token}
                 owner={prefs.owner}
                 repo={prefs.repo}
                 branch={prefs.branch}
-                images={images}
+                repoImages={images}
                 externalHistory={externalHistory}
-                hostsVaultMeta={hostsVaultMeta}
-                hostCredentials={hostCredentials}
-                isHostsUnlocked={isHostsUnlocked}
-                onUnlockHosts={handleUnlockHosts}
+                onSavedToGitHub={handleUploadComplete}
+                onNavigateVault={() => navigateTo('vault')}
               />
             )}
           </div>
