@@ -8,6 +8,8 @@ import {
   Lock,
   Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Scale,
   Smartphone,
   Sparkles,
@@ -99,6 +101,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('vault');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarHidden, setSidebarHidden] = useState(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -560,11 +563,11 @@ export default function App() {
 
       {/* Fixed Vertical Navigation Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex h-full w-64 shrink-0 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:translate-x-0 dark:border-slate-800 dark:bg-slate-900 ${
+        className={`fixed inset-y-0 left-0 z-40 flex h-full w-60 shrink-0 flex-col border-r border-slate-200 bg-white transition-all duration-200 lg:static dark:border-slate-800 dark:bg-slate-900 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        } ${sidebarHidden ? 'lg:hidden' : 'lg:translate-x-0'}`}
       >
-        <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 px-5 dark:border-slate-800">
+        <div className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
           <button
             type="button"
             onClick={() => navigateTo(isUnlocked ? 'upload' : 'vault')}
@@ -672,8 +675,8 @@ export default function App() {
       {/* Main Content Workspace (Scrolls Independently) */}
       <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top Bar */}
-        <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -681,6 +684,15 @@ export default function App() {
               className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <Menu className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarHidden((prev) => !prev)}
+              aria-label={sidebarHidden ? 'Show sidebar' : 'Hide sidebar'}
+              title={sidebarHidden ? 'Show sidebar' : 'Expand workspace'}
+              className="hidden rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 lg:inline-flex dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              {sidebarHidden ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
             </button>
 
             <div className="flex min-w-0 items-center gap-2 text-sm">
@@ -742,8 +754,12 @@ export default function App() {
         </header>
 
         {/* Scrollable Viewport Body */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
-          <div className={`mx-auto ${activeTab === 'page' ? 'max-w-7xl' : 'max-w-6xl'}`}>
+        <main
+          className={`flex-1 overflow-y-auto ${
+            activeTab === 'page' ? 'p-2.5 sm:p-3 lg:p-4' : 'p-4 sm:p-6 lg:p-8'
+          }`}
+        >
+          <div className={`mx-auto ${activeTab === 'page' ? 'max-w-none' : 'max-w-6xl'}`}>
             {activeTab === 'vault' && (
               <TokenVaultView
                 vaultMeta={vaultMeta}
