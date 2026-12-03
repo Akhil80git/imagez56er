@@ -21,17 +21,21 @@ export interface MobileImageBlock {
   fallbackUrl?: string;
   naturalWidth: number;
   naturalHeight: number;
-  rotation: number; // -180..180 deg
+  rotation: number; // -180..180 deg (crop-source rotation)
+  canvasRotation: number; // -180..180 deg (freeform card tilt/rotation on mobile canvas)
   flipH: boolean;
   flipV: boolean;
   crop: CropRect;
   cropPreset: CropPreset;
   fitMode: FitMode;
-  colSpan: BlockSpan; // 'full' = 1 per row, 'half' = 2 side-by-side
-  widthPercent: number; // 15..100 % inside its slot
-  leftPercent: number | null; // null = align ('left'|'center'|'right'), 0..85 = direct dragged horizontal %
+  colSpan: BlockSpan;
+  widthPercent: number; // 10..100 % of phone width
+  xPercent: number; // 0..95 % from left on freeform canvas
+  yPx: number; // 0..4000 px from top in reference deviceWidth coordinates
+  zIndex: number; // layering order for overlap
+  leftPercent: number | null;
   align: AlignMode;
-  marginTop: number; // 0..380 px vertical offset inside mobile screen
+  marginTop: number;
   borderRadius: number; // px
   padding: number; // px
   frameBg: string; // 'transparent' or hex
@@ -39,7 +43,7 @@ export interface MobileImageBlock {
   brightness: number; // 60..140
   contrast: number; // 60..140
   saturate: number; // 0..160
-  targetMaxWidth: number | null; // null = keep cropped px, or 1200/800/480/320
+  targetMaxWidth: number | null;
   outputFormat: OutputFormat;
   outputQuality: number; // 40..100
   captionTitle: string;
@@ -88,13 +92,17 @@ export function createDefaultBlock(params: {
     naturalWidth: params.naturalWidth || 0,
     naturalHeight: params.naturalHeight || 0,
     rotation: 0,
+    canvasRotation: 0,
     flipH: false,
     flipV: false,
     crop: { ...DEFAULT_CROP },
     cropPreset: 'original',
     fitMode: 'contain',
     colSpan: 'full',
-    widthPercent: 100,
+    widthPercent: 92,
+    xPercent: 4,
+    yPx: 14,
+    zIndex: 1,
     leftPercent: null,
     align: 'center',
     marginTop: 0,
@@ -136,6 +144,38 @@ export function getRotatedDimensions(
     rotW: Math.max(1, w * absCos + h * absSin),
     rotH: Math.max(1, w * absSin + h * absCos),
   };
+}
+
+export function estimateBlockHeightPx(block: MobileImageBlock, deviceWidth: number): number {
+  const cardW = (block.widthPercent / 100) * deviceWidth;
+  const imgAreaW = Math.max(8, cardW - block.padding * 2);
+  const { rotW, rotH } = getRotatedDimensions(
+    block.naturalWidth || 1000,
+    block.naturalHeight || 1000,
+    block.rotation
+  );
+  const cropW = Math.max(1, (block.crop.width / 100) * rotW);
+  const cropH = Math.max(1, (block.crop.height / 100) * rotH);
+  const imgAreaH = imgAreaW * (cropH / cropW);
+  const captionH =
+    block.showCaption && (block.captionTitle || block.captionSubtitle || block.ctaLabel) ? 54 : 0;
+  return Math.max(24, Math.round(imgAreaH + block.padding * 2 + captionH));
+}
+
+export function computeFreeCanvasHeightPx(
+  blocks: MobileImageBlock[],
+  config: MobilePageConfig
+): number {
+  const minH = Math.round(config.deviceWidth * 1.65);
+  if (blocks.length === 0) return minH;
+  const headerOffset = config.showHeaderBar ? 42 : 0;
+  let maxBottom = headerOffset;
+  for (const blk of blocks) {
+    const h = estimateBlockHeightPx(blk, config.deviceWidth);
+    const bottom = blk.yPx + h + Math.max(16, config.pagePadding);
+    if (bottom > maxBottom) maxBottom = bottom;
+  }
+  return Math.max(minH, Math.ceil(maxBottom));
 }
 
 export function getPresetAspectRatio(preset: CropPreset): number | null {
@@ -411,33 +451,16 @@ export async function renderBlockImageOutput(
   };
 }
 
-interface LayoutRowItem {
-  blk: MobileImageBlock;
-  rotatedCanvas: HTMLCanvasElement;
-  sx: number;
-  sy: number;
-  sw: number;
-  sh: number;
-  slotX: number;
-  slotW: number;
-  cardW: number;
-  imgAreaW: number;
-  imgAreaH: number;
-  cardH: number;
-  captionH: number;
-}
-
 export async function renderMobilePageToPng(
   blocks: MobileImageBlock[],
   config: MobilePageConfig
 ): Promise<Blob> {
   const scale = 2;
   const pageW = config.deviceWidth;
-  const innerW = pageW - config.pagePadding * 2;
-  const colGap = 10;
+  const sorted = [...blocks].sort((a, b) => a.zIndex - b.zIndex);
 
   const prepared = await Promise.all(
-    blocks.map(async (blk) => {
+    sorted.map(async (blk) => {
       const { img, corsClean } = await loadCorsImage(blk.srcUrl, blk.fallbackUrl);
       if (!corsClean) {
         throw new Error(
@@ -451,66 +474,24 @@ export async function renderMobilePageToPng(
       const sy = Math.max(0, Math.round((blk.crop.y / 100) * rotH));
       const sw = Math.max(1, Math.min(rotW - sx, Math.round((blk.crop.width / 100) * rotW)));
       const sh = Math.max(1, Math.min(rotH - sy, Math.round((blk.crop.height / 100) * rotH)));
-      return { blk, rotatedCanvas, sx, sy, sw, sh };
+
+      const cardW = Math.max(24, Math.round((blk.widthPercent / 100) * pageW));
+      const imgAreaW = Math.max(12, cardW - blk.padding * 2);
+      const imgAreaH = Math.round(imgAreaW * (sh / sw));
+      const captionH =
+        blk.showCaption && (blk.captionTitle || blk.captionSubtitle || blk.ctaLabel) ? 54 : 0;
+      const cardH = imgAreaH + blk.padding * 2 + captionH;
+      const cardX = Math.round((blk.xPercent / 100) * pageW);
+      const cardY = Math.round(blk.yPx);
+      return { blk, rotatedCanvas, sx, sy, sw, sh, cardX, cardY, cardW, imgAreaW, imgAreaH, cardH, captionH };
     })
   );
 
-  // Group into visual rows ('half' pairs sit side-by-side)
-  const rows: Array<{ items: LayoutRowItem[]; rowH: number; marginTop: number }> = [];
-  let i = 0;
-  while (i < prepared.length) {
-    const first = prepared[i];
-    const second =
-      first.blk.colSpan === 'half' && i + 1 < prepared.length && prepared[i + 1].blk.colSpan === 'half'
-        ? prepared[i + 1]
-        : null;
-
-    const buildItem = (
-      entry: (typeof prepared)[number],
-      slotX: number,
-      slotW: number
-    ): LayoutRowItem => {
-      const cardW = Math.max(36, Math.round((entry.blk.widthPercent / 100) * slotW));
-      const imgAreaW = Math.max(16, cardW - entry.blk.padding * 2);
-      const imgAreaH = Math.round(imgAreaW * (entry.sh / entry.sw));
-      const captionH =
-        entry.blk.showCaption &&
-        (entry.blk.captionTitle || entry.blk.captionSubtitle || entry.blk.ctaLabel)
-          ? 56
-          : 0;
-      const cardH = imgAreaH + entry.blk.padding * 2 + captionH;
-      return {
-        ...entry,
-        slotX,
-        slotW,
-        cardW,
-        imgAreaW,
-        imgAreaH,
-        cardH,
-        captionH,
-      };
-    };
-
-    if (second) {
-      const halfW = Math.floor((innerW - colGap) / 2);
-      const itemA = buildItem(first, config.pagePadding, halfW);
-      const itemB = buildItem(second, config.pagePadding + halfW + colGap, halfW);
-      const marginTop = Math.max(first.blk.marginTop, second.blk.marginTop);
-      rows.push({ items: [itemA, itemB], rowH: Math.max(itemA.cardH, itemB.cardH), marginTop });
-      i += 2;
-    } else {
-      const slotW = first.blk.colSpan === 'half' ? Math.floor((innerW - colGap) / 2) : innerW;
-      const itemA = buildItem(first, config.pagePadding, slotW);
-      rows.push({ items: [itemA], rowH: itemA.cardH, marginTop: first.blk.marginTop });
-      i += 1;
-    }
-  }
-
-  const headerH = config.showHeaderBar ? 46 : 0;
-  const contentH =
-    rows.reduce((acc, r, idx) => acc + r.rowH + r.marginTop + (idx > 0 ? config.blockGap : 0), 0) ||
-    240;
-  const totalH = Math.max(320, headerH + config.pagePadding * 2 + contentH);
+  const maxContentY = prepared.reduce(
+    (max, item) => Math.max(max, item.cardY + item.cardH + config.pagePadding),
+    config.showHeaderBar ? 60 : 320
+  );
+  const totalH = Math.max(Math.round(pageW * 1.65), Math.ceil(maxContentY));
 
   const canvas = document.createElement('canvas');
   canvas.width = pageW * scale;
@@ -525,98 +506,93 @@ export async function renderMobilePageToPng(
   ctx.fillStyle = config.pageBg;
   ctx.fillRect(0, 0, pageW, totalH);
 
-  let cursorY = config.pagePadding;
-
   if (config.showHeaderBar) {
     ctx.fillStyle = config.pageBg === '#0f172a' ? '#ffffff' : '#0f172a';
     ctx.font = '600 15px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(config.headerTitle || 'Mobile Showcase', config.pagePadding, cursorY + 22);
+    ctx.fillText(config.headerTitle || 'Mobile Showcase', config.pagePadding, 26);
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(config.pagePadding, cursorY + 34);
-    ctx.lineTo(pageW - config.pagePadding, cursorY + 34);
+    ctx.moveTo(config.pagePadding, 36);
+    ctx.lineTo(pageW - config.pagePadding, 36);
     ctx.stroke();
-    cursorY += headerH;
   }
 
-  for (const row of rows) {
-    cursorY += row.marginTop;
-    for (const item of row.items) {
-      const { blk, rotatedCanvas, sx, sy, sw, sh, slotX, slotW, cardW, imgAreaW, imgAreaH, cardH } =
-        item;
-      let cardX = slotX;
-      if (blk.leftPercent !== null && blk.leftPercent !== undefined) {
-        const clampedLeft = Math.max(0, Math.min(100 - blk.widthPercent, blk.leftPercent));
-        cardX = slotX + Math.round((clampedLeft / 100) * slotW);
-      } else if (blk.align === 'center') {
-        cardX = slotX + Math.round((slotW - cardW) / 2);
-      } else if (blk.align === 'right') {
-        cardX = slotX + (slotW - cardW);
+  for (const item of prepared) {
+    const { blk, rotatedCanvas, sx, sy, sw, sh, cardX, cardY, cardW, imgAreaW, imgAreaH, cardH } =
+      item;
+    const cx = cardX + cardW / 2;
+    const cy = cardY + cardH / 2;
+
+    ctx.save();
+    if (blk.canvasRotation !== 0) {
+      ctx.translate(cx, cy);
+      ctx.rotate((blk.canvasRotation * Math.PI) / 180);
+      ctx.translate(-cx, -cy);
+    }
+
+    ctx.save();
+    if (blk.shadow === 'soft' || blk.shadow === 'elevated') {
+      ctx.shadowColor =
+        blk.shadow === 'elevated' ? 'rgba(15, 23, 42, 0.18)' : 'rgba(15, 23, 42, 0.1)';
+      ctx.shadowBlur = blk.shadow === 'elevated' ? 20 : 10;
+      ctx.shadowOffsetY = blk.shadow === 'elevated' ? 8 : 3;
+    }
+
+    if (blk.frameBg !== 'transparent') {
+      ctx.fillStyle = blk.frameBg;
+      drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, blk.borderRadius);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    if (blk.shadow === 'border') {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+      ctx.lineWidth = 1;
+      drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, blk.borderRadius);
+      ctx.stroke();
+    }
+
+    const innerImgRadius = Math.max(0, blk.borderRadius - Math.round(blk.padding * 0.35));
+    ctx.save();
+    drawRoundedRectPath(
+      ctx,
+      cardX + blk.padding,
+      cardY + blk.padding,
+      imgAreaW,
+      imgAreaH,
+      innerImgRadius
+    );
+    ctx.clip();
+    ctx.filter = `brightness(${blk.brightness}%) contrast(${blk.contrast}%) saturate(${blk.saturate}%)`;
+    ctx.drawImage(
+      rotatedCanvas,
+      sx,
+      sy,
+      sw,
+      sh,
+      cardX + blk.padding,
+      cardY + blk.padding,
+      imgAreaW,
+      imgAreaH
+    );
+    ctx.restore();
+
+    if (item.captionH > 0) {
+      const textStartY = cardY + blk.padding + imgAreaH + 20;
+      if (blk.captionTitle) {
+        ctx.fillStyle = blk.frameBg === '#0f172a' ? '#ffffff' : '#0f172a';
+        ctx.font = '600 12px "Plus Jakarta Sans", system-ui, sans-serif';
+        ctx.fillText(blk.captionTitle.slice(0, 32), cardX + blk.padding + 4, textStartY);
       }
-
-      ctx.save();
-      if (blk.shadow === 'soft' || blk.shadow === 'elevated') {
-        ctx.shadowColor =
-          blk.shadow === 'elevated' ? 'rgba(15, 23, 42, 0.18)' : 'rgba(15, 23, 42, 0.1)';
-        ctx.shadowBlur = blk.shadow === 'elevated' ? 20 : 10;
-        ctx.shadowOffsetY = blk.shadow === 'elevated' ? 8 : 3;
-      }
-
-      if (blk.frameBg !== 'transparent') {
-        ctx.fillStyle = blk.frameBg;
-        drawRoundedRectPath(ctx, cardX, cursorY, cardW, cardH, blk.borderRadius);
-        ctx.fill();
-      }
-      ctx.restore();
-
-      if (blk.shadow === 'border') {
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
-        ctx.lineWidth = 1;
-        drawRoundedRectPath(ctx, cardX, cursorY, cardW, cardH, blk.borderRadius);
-        ctx.stroke();
-      }
-
-      const innerImgRadius = Math.max(0, blk.borderRadius - Math.round(blk.padding * 0.35));
-      ctx.save();
-      drawRoundedRectPath(
-        ctx,
-        cardX + blk.padding,
-        cursorY + blk.padding,
-        imgAreaW,
-        imgAreaH,
-        innerImgRadius
-      );
-      ctx.clip();
-      ctx.filter = `brightness(${blk.brightness}%) contrast(${blk.contrast}%) saturate(${blk.saturate}%)`;
-      ctx.drawImage(
-        rotatedCanvas,
-        sx,
-        sy,
-        sw,
-        sh,
-        cardX + blk.padding,
-        cursorY + blk.padding,
-        imgAreaW,
-        imgAreaH
-      );
-      ctx.restore();
-
-      if (item.captionH > 0) {
-        const textStartY = cursorY + blk.padding + imgAreaH + 20;
-        if (blk.captionTitle) {
-          ctx.fillStyle = blk.frameBg === '#0f172a' ? '#ffffff' : '#0f172a';
-          ctx.font = '600 12px "Plus Jakarta Sans", system-ui, sans-serif';
-          ctx.fillText(blk.captionTitle.slice(0, 32), cardX + blk.padding + 4, textStartY);
-        }
-        if (blk.captionSubtitle) {
-          ctx.fillStyle = '#64748b';
-          ctx.font = '400 10px "DM Sans", system-ui, sans-serif';
-          ctx.fillText(blk.captionSubtitle.slice(0, 40), cardX + blk.padding + 4, textStartY + 16);
-        }
+      if (blk.captionSubtitle) {
+        ctx.fillStyle = '#64748b';
+        ctx.font = '400 10px "DM Sans", system-ui, sans-serif';
+        ctx.fillText(blk.captionSubtitle.slice(0, 40), cardX + blk.padding + 4, textStartY + 16);
       }
     }
-    cursorY += row.rowH + config.blockGap;
+
+    ctx.restore();
   }
 
   const blob = await canvasToBlob(canvas, 'image/png');
@@ -634,10 +610,11 @@ function escapeHtml(str: string): string {
 }
 
 export function generateMobilePageHtml(blocks: MobileImageBlock[], config: MobilePageConfig): string {
-  const blockSnippets = blocks
+  const canvasH = computeFreeCanvasHeightPx(blocks, config);
+  const sorted = [...blocks].sort((a, b) => a.zIndex - b.zIndex);
+
+  const blockSnippets = sorted
     .map((blk) => {
-      const justify =
-        blk.align === 'left' ? 'flex-start' : blk.align === 'right' ? 'flex-end' : 'center';
       const boxShadow =
         blk.shadow === 'elevated'
           ? '0 12px 28px rgba(15, 23, 42, 0.16)'
@@ -649,7 +626,6 @@ export function generateMobilePageHtml(blocks: MobileImageBlock[], config: Mobil
       const natH = blk.naturalHeight || 1000;
       const { rotW, rotH } = getRotatedDimensions(natW, natH, blk.rotation);
       const cropAspect = `${Math.round((blk.crop.width / 100) * rotW)} / ${Math.round((blk.crop.height / 100) * rotH)}`;
-      const gridCol = blk.colSpan === 'half' ? 'grid-column:span 1;' : 'grid-column:span 2;';
 
       const captionHtml =
         blk.showCaption && (blk.captionTitle || blk.captionSubtitle || blk.ctaLabel)
@@ -661,37 +637,29 @@ export function generateMobilePageHtml(blocks: MobileImageBlock[], config: Mobil
           : '';
 
       const safeSrc = blk.srcUrl.startsWith('data:') ? blk.sourceName : blk.srcUrl;
-      const transform = `translate(-50%, -50%) rotate(${blk.rotation}deg) scaleX(${blk.flipH ? -1 : 1}) scaleY(${blk.flipV ? -1 : 1})`;
+      const innerTransform = `translate(-50%, -50%) rotate(${blk.rotation}deg) scaleX(${blk.flipH ? -1 : 1}) scaleY(${blk.flipV ? -1 : 1})`;
+      const topPct = ((blk.yPx / canvasH) * 100).toFixed(3);
+      const cardTransform =
+        blk.canvasRotation !== 0
+          ? `transform:rotate(${blk.canvasRotation}deg);transform-origin:center center;`
+          : '';
 
-      const hasDirectLeft = blk.leftPercent !== null && blk.leftPercent !== undefined;
-      const clampedLeft = hasDirectLeft
-        ? Math.max(0, Math.min(100 - blk.widthPercent, blk.leftPercent as number))
-        : 0;
-      const containerPosStyle = hasDirectLeft
-        ? `justify-content:flex-start;`
-        : `justify-content:${justify};`;
-      const cardWidthAndOffset = hasDirectLeft
-        ? `width:${blk.widthPercent}%;margin-left:${clampedLeft.toFixed(1)}%;`
-        : `width:${blk.widthPercent}%;`;
-
-      return `  <div style="${gridCol}display:flex;${containerPosStyle}margin-top:${blk.marginTop}px;">
-    <div style="${cardWidthAndOffset}padding:${blk.padding}px;background:${escapeHtml(blk.frameBg)};border-radius:${blk.borderRadius}px;box-shadow:${boxShadow};border:${border};overflow:hidden;">
-      <div style="position:relative;width:100%;aspect-ratio:${cropAspect};overflow:hidden;border-radius:${Math.max(0, blk.borderRadius - Math.round(blk.padding * 0.35))}px;">
-        <div style="position:absolute;width:${((100 / Math.max(1, blk.crop.width)) * 100).toFixed(3)}%;height:${((100 / Math.max(1, blk.crop.height)) * 100).toFixed(3)}%;left:${(-(blk.crop.x / Math.max(1, blk.crop.width)) * 100).toFixed(3)}%;top:${(-(blk.crop.y / Math.max(1, blk.crop.height)) * 100).toFixed(3)}%;">
-          <img src="${escapeHtml(safeSrc)}" alt="${escapeHtml(blk.sourceName)}" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:${((natW / rotW) * 100).toFixed(3)}%;height:${((natH / rotH) * 100).toFixed(3)}%;transform:${transform};object-fit:${blk.fitMode};filter:brightness(${blk.brightness}%) contrast(${blk.contrast}%) saturate(${blk.saturate}%);" />
-        </div>
-      </div>${captionHtml}
-    </div>
+      return `  <div style="position:absolute;left:${blk.xPercent.toFixed(2)}%;top:${topPct}%;width:${blk.widthPercent.toFixed(2)}%;z-index:${blk.zIndex};${cardTransform}padding:${blk.padding}px;background:${escapeHtml(blk.frameBg)};border-radius:${blk.borderRadius}px;box-shadow:${boxShadow};border:${border};overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:${cropAspect};overflow:hidden;border-radius:${Math.max(0, blk.borderRadius - Math.round(blk.padding * 0.35))}px;">
+      <div style="position:absolute;width:${((100 / Math.max(1, blk.crop.width)) * 100).toFixed(3)}%;height:${((100 / Math.max(1, blk.crop.height)) * 100).toFixed(3)}%;left:${(-(blk.crop.x / Math.max(1, blk.crop.width)) * 100).toFixed(3)}%;top:${(-(blk.crop.y / Math.max(1, blk.crop.height)) * 100).toFixed(3)}%;">
+        <img src="${escapeHtml(safeSrc)}" alt="${escapeHtml(blk.sourceName)}" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:${((natW / rotW) * 100).toFixed(3)}%;height:${((natH / rotH) * 100).toFixed(3)}%;transform:${innerTransform};object-fit:${blk.fitMode};filter:brightness(${blk.brightness}%) contrast(${blk.contrast}%) saturate(${blk.saturate}%);" />
+      </div>
+    </div>${captionHtml}
   </div>`;
     })
     .join('\n');
 
   const headerHtml =
     config.showHeaderBar && blocks.length > 0
-      ? `\n  <h2 style="grid-column:span 2;margin:0 0 6px;font-size:16px;font-weight:700;color:${config.pageBg === '#0f172a' ? '#ffffff' : '#0f172a'};">${escapeHtml(config.headerTitle)}</h2>`
+      ? `\n  <h2 style="position:relative;z-index:999;margin:0;padding:${config.pagePadding}px ${config.pagePadding}px 6px;font-size:16px;font-weight:700;color:${config.pageBg === '#0f172a' ? '#ffffff' : '#0f172a'};">${escapeHtml(config.headerTitle)}</h2>`
       : '';
 
-  return `<section class="gitcdn-mobile-canvas" style="width:100%;max-width:${config.deviceWidth}px;margin:0 auto;box-sizing:border-box;padding:${config.pagePadding}px;background:${escapeHtml(config.pageBg)};display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:${config.blockGap}px;font-family:system-ui,-apple-system,sans-serif;">${headerHtml}
+  return `<section class="gitcdn-mobile-canvas" style="position:relative;width:100%;max-width:${config.deviceWidth}px;aspect-ratio:${config.deviceWidth} / ${canvasH};margin:0 auto;box-sizing:border-box;overflow:hidden;background:${escapeHtml(config.pageBg)};font-family:system-ui,-apple-system,sans-serif;">${headerHtml}
 ${blockSnippets}
 </section>`;
 }

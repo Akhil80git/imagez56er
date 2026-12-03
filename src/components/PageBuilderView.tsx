@@ -1,25 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  AlignCenter,
-  AlignLeft,
-  AlignRight,
   ArrowDown,
-  ArrowRight,
   ArrowUp,
   Check,
   Code2,
-  Columns2,
   Copy,
   Crop,
   Download,
   ExternalLink,
-  Eye,
   FlipHorizontal2,
   FlipVertical2,
   FolderOpen,
   ImagePlus,
   Layers,
+  LayoutGrid,
   Link2,
   Loader2,
   Maximize2,
@@ -31,16 +26,15 @@ import {
   Plus,
   QrCode,
   RefreshCw,
-  Replace,
   RotateCcw,
   RotateCw,
+  Rows3,
   Save,
   Scissors,
   Search,
   Send,
   SlidersHorizontal,
   Smartphone,
-  Square,
   Sun,
   Trash2,
   X,
@@ -54,8 +48,10 @@ import type { ExternalUploadRecord } from '../lib/externalHostsApi';
 import { formatBytes, sanitizeFileStem, sanitizeFolderPath } from '../lib/imageUtils';
 import {
   computeCenteredCropForPreset,
+  computeFreeCanvasHeightPx,
   createDefaultBlock,
   DEFAULT_CROP,
+  estimateBlockHeightPx,
   generateMobilePageHtml,
   generateStandaloneMobileHtml,
   getCroppedPixelDimensions,
@@ -104,7 +100,7 @@ interface PageBuilderViewProps {
 type StudioTab = 'crop' | 'size' | 'design';
 type DragHandle = 'move' | 'nw' | 'ne' | 'sw' | 'se' | null;
 type StageTransformMode = 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'rotate';
-type EditingSource = 'draft' | 'stage' | 'main';
+type EditingSource = 'draft' | 'stage';
 
 const CROP_PRESETS: Array<{ id: CropPreset; label: string }> = [
   { id: 'original', label: 'Full' },
@@ -117,11 +113,11 @@ const CROP_PRESETS: Array<{ id: CropPreset; label: string }> = [
 ];
 
 const SCALE_WIDTH_PRESETS = [
-  { label: '100%', value: 100 },
-  { label: '80%', value: 80 },
+  { label: '92%', value: 92 },
   { label: '60%', value: 60 },
-  { label: '45%', value: 45 },
+  { label: '46%', value: 46 },
   { label: '30%', value: 30 },
+  { label: '22%', value: 22 },
 ];
 
 const EXPORT_PIXEL_PRESETS: Array<{ label: string; maxW: number | null }> = [
@@ -223,7 +219,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
 }) => {
   const localFileInputRef = useRef<HTMLInputElement | null>(null);
   const cropStageRef = useRef<HTMLDivElement | null>(null);
-  const mobile1ScreenRef = useRef<HTMLDivElement | null>(null);
+  const mobile1CanvasRef = useRef<HTMLDivElement | null>(null);
   const localObjectUrlsRef = useRef<string[]>([]);
 
   const [localImages, setLocalImages] = useState<CatalogImageItem[]>([]);
@@ -234,16 +230,13 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
   const [showUrlInput, setShowUrlInput] = useState<boolean>(false);
   const [customUrlInput, setCustomUrlInput] = useState<string>('');
 
-  // Draft block (left workbench) -> send cropped part into Mobile 1 -> sync/transfer Mobile 1 to Mobile 2
+  // Left workbench draft + Mobile 1 free-form canvas (automatically mirrored to Mobile 2!)
   const [draftBlock, setDraftBlock] = useState<MobileImageBlock | null>(null);
   const [stageBlocks, setStageBlocks] = useState<MobileImageBlock[]>([]);
-  const [mainBlocks, setMainBlocks] = useState<MobileImageBlock[]>([]);
   const [editingSource, setEditingSource] = useState<EditingSource>('draft');
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
-  const [selectedMainId, setSelectedMainId] = useState<string | null>(null);
 
   const [studioTab, setStudioTab] = useState<StudioTab>('crop');
-  const [cleanPreviewMode, setCleanPreviewMode] = useState<boolean>(false);
 
   const [pageConfig, setPageConfig] = useState<MobilePageConfig>({
     deviceWidth: 390,
@@ -291,19 +284,38 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     startCrop: CropRect;
   } | null>(null);
 
-  // Interactive Mobile 1 direct transform state (move / resize corners / rotate handle)
+  // Interactive Mobile 1 free-form transform state (move anywhere / resize 4 corners / rotate card)
   const [stageTransform, setStageTransform] = useState<{
     mode: StageTransformMode;
     blockId: string;
     startX: number;
     startY: number;
     startWidthPct: number;
-    startLeftPct: number;
-    startMarginTop: number;
-    slotWidthPx: number;
+    startXPercent: number;
+    startYPx: number;
+    canvasWidthPx: number;
     centerX: number;
     centerY: number;
   } | null>(null);
+
+  // Magnetic alignment guide lines shown ONLY during active drag
+  const [snapGuides, setSnapGuides] = useState<{
+    verticalPct: number | null;
+    horizontalPx: number | null;
+  }>({ verticalPct: null, horizontalPx: null });
+
+  // Single live source of truth: Mobile 2 automatically mirrors Mobile 1 in real time
+  const mainBlocks = stageBlocks;
+
+  const canvasHeightPx = useMemo(
+    () => computeFreeCanvasHeightPx(stageBlocks, pageConfig),
+    [stageBlocks, pageConfig]
+  );
+
+  const sortedStageBlocks = useMemo(
+    () => [...stageBlocks].sort((a, b) => a.zIndex - b.zIndex),
+    [stageBlocks]
+  );
 
   useEffect(() => {
     return () => {
@@ -379,28 +391,20 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
   }, [catalogImages, sourceFilter, folderFilter, searchQuery]);
 
   const selectedStageBlock = useMemo(
-    () => stageBlocks.find((b) => b.id === selectedStageId) ?? stageBlocks[0] ?? null,
+    () => stageBlocks.find((b) => b.id === selectedStageId) ?? stageBlocks[stageBlocks.length - 1] ?? null,
     [stageBlocks, selectedStageId]
-  );
-
-  const selectedMainBlock = useMemo(
-    () => mainBlocks.find((b) => b.id === selectedMainId) ?? mainBlocks[0] ?? null,
-    [mainBlocks, selectedMainId]
   );
 
   const activeSource: EditingSource = useMemo(() => {
     if (editingSource === 'stage' && selectedStageBlock) return 'stage';
-    if (editingSource === 'main' && selectedMainBlock) return 'main';
     if (draftBlock) return 'draft';
-    if (selectedStageBlock) return 'stage';
-    return 'main';
-  }, [editingSource, draftBlock, selectedStageBlock, selectedMainBlock]);
+    return 'stage';
+  }, [editingSource, draftBlock, selectedStageBlock]);
 
   const selectedBlock = useMemo(() => {
     if (activeSource === 'draft') return draftBlock;
-    if (activeSource === 'stage') return selectedStageBlock;
-    return selectedMainBlock;
-  }, [activeSource, draftBlock, selectedStageBlock, selectedMainBlock]);
+    return selectedStageBlock;
+  }, [activeSource, draftBlock, selectedStageBlock]);
 
   useEffect(() => {
     if (!selectedBlock) return;
@@ -438,15 +442,13 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     if (!selectedBlock) return;
     if (activeSource === 'draft') {
       setDraftBlock((prev) => (prev ? updater(prev) : prev));
-    } else if (activeSource === 'main') {
-      setMainBlocks((prev) => prev.map((b) => (b.id === selectedBlock.id ? updater(b) : b)));
     } else {
       setStageBlocks((prev) => prev.map((b) => (b.id === selectedBlock.id ? updater(b) : b)));
     }
   };
 
   const updateBlockMeasuredSize = (
-    target: 'draft' | 'stage' | 'main',
+    target: 'draft' | 'stage',
     id: string,
     w: number,
     h: number
@@ -457,12 +459,9 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
       );
       return;
     }
-    const apply = (prev: MobileImageBlock[]) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, naturalWidth: w, naturalHeight: h } : item
-      );
-    if (target === 'main') setMainBlocks(apply);
-    else setStageBlocks(apply);
+    setStageBlocks((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, naturalWidth: w, naturalHeight: h } : item))
+    );
   };
 
   const handleSelectCatalogImage = (item: CatalogImageItem) => {
@@ -476,43 +475,100 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
       naturalHeight: item.height,
     });
 
-    if (insertMode === 'replace' && selectedBlock && activeSource !== 'draft') {
+    if (insertMode === 'replace' && selectedBlock && activeSource === 'stage') {
       const merged: MobileImageBlock = {
         ...fresh,
         id: selectedBlock.id,
-        colSpan: selectedBlock.colSpan,
         widthPercent: selectedBlock.widthPercent,
-        leftPercent: selectedBlock.leftPercent,
-        align: selectedBlock.align,
-        marginTop: selectedBlock.marginTop,
+        xPercent: selectedBlock.xPercent,
+        yPx: selectedBlock.yPx,
+        zIndex: selectedBlock.zIndex,
+        canvasRotation: selectedBlock.canvasRotation,
         borderRadius: selectedBlock.borderRadius,
         padding: selectedBlock.padding,
         frameBg: selectedBlock.frameBg,
         shadow: selectedBlock.shadow,
       };
-      if (activeSource === 'main') {
-        setMainBlocks((prev) => prev.map((b) => (b.id === selectedBlock.id ? merged : b)));
-      } else {
-        setStageBlocks((prev) => prev.map((b) => (b.id === selectedBlock.id ? merged : b)));
-      }
+      setStageBlocks((prev) => prev.map((b) => (b.id === selectedBlock.id ? merged : b)));
       return;
     }
 
-    // Load selected image into Left Crop & Design Workbench so user can crop/design the exact part first
     setDraftBlock(fresh);
     setEditingSource('draft');
   };
 
-  const handleSendCurrentPartToMobile1 = (placement: 'top' | 'bottom' = 'bottom') => {
+  const getPadPercent = useCallback(
+    () => Number(((pageConfig.pagePadding / pageConfig.deviceWidth) * 100).toFixed(2)),
+    [pageConfig.pagePadding, pageConfig.deviceWidth]
+  );
+
+  const getGapPercent = useCallback(
+    () => Number(((pageConfig.blockGap / pageConfig.deviceWidth) * 100).toFixed(2)),
+    [pageConfig.blockGap, pageConfig.deviceWidth]
+  );
+
+  const handleSendCurrentPartToMobile1 = (placement: 'below' | 'beside' = 'below') => {
     if (!selectedBlock) return;
-    const partCopy: MobileImageBlock = {
-      ...selectedBlock,
-      crop: { ...selectedBlock.crop },
-      id: `stg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    };
-    setStageBlocks((prev) => (placement === 'top' ? [partCopy, ...prev] : [...prev, partCopy]));
-    setSelectedStageId(partCopy.id);
-    setEditingSource('stage');
+    const padPct = getPadPercent();
+    const gapPct = getGapPercent();
+    const headerBottom = pageConfig.showHeaderBar ? 42 : pageConfig.pagePadding;
+
+    setStageBlocks((prev) => {
+      const maxZ = prev.reduce((m, b) => Math.max(m, b.zIndex), 0);
+      const maxWidthAvail = Math.max(20, 100 - padPct * 2);
+
+      if (placement === 'beside' && prev.length > 0) {
+        const anchor =
+          prev.find((b) => b.id === selectedStageId) ?? prev[prev.length - 1];
+        const anchorRight = anchor.xPercent + anchor.widthPercent;
+        const nextX = Number((anchorRight + gapPct).toFixed(2));
+        const spaceRemaining = 100 - padPct - nextX;
+
+        if (spaceRemaining >= 18) {
+          const fitWidth = Number(
+            Math.min(selectedBlock.widthPercent, spaceRemaining).toFixed(2)
+          );
+          const partCopy: MobileImageBlock = {
+            ...selectedBlock,
+            crop: { ...selectedBlock.crop },
+            id: `stg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            xPercent: nextX,
+            yPx: anchor.yPx,
+            widthPercent: fitWidth,
+            zIndex: maxZ + 1,
+          };
+          setSelectedStageId(partCopy.id);
+          setEditingSource('stage');
+          return [...prev, partCopy];
+        }
+      }
+
+      // Default 'below': place neatly below lowest existing card with pageConfig.blockGap
+      const lowestBottom = prev.reduce((max, b) => {
+        const h = estimateBlockHeightPx(b, pageConfig.deviceWidth);
+        return Math.max(max, b.yPx + h);
+      }, 0);
+
+      const widthPct = Math.min(selectedBlock.widthPercent, maxWidthAvail);
+      const nextX = Number(
+        Math.max(padPct, Math.min(100 - widthPct - padPct, (100 - widthPct) / 2)).toFixed(2)
+      );
+      const nextY =
+        prev.length === 0 ? headerBottom : Math.round(lowestBottom + pageConfig.blockGap);
+
+      const partCopy: MobileImageBlock = {
+        ...selectedBlock,
+        crop: { ...selectedBlock.crop },
+        id: `stg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        xPercent: nextX,
+        yPx: nextY,
+        widthPercent: widthPct,
+        zIndex: maxZ + 1,
+      };
+      setSelectedStageId(partCopy.id);
+      setEditingSource('stage');
+      return [...prev, partCopy];
+    });
   };
 
   const handleStartAnotherPartFromCurrent = () => {
@@ -530,6 +586,120 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     setEditingSource('draft');
     setStudioTab('crop');
   };
+
+  // Arrange all placed blocks left-to-right into clean rows using each block's width & custom gap
+  const handleAutoArrangeRows = () => {
+    if (stageBlocks.length === 0) return;
+    const padPct = getPadPercent();
+    const gapPct = getGapPercent();
+    const startY = pageConfig.showHeaderBar ? 42 : pageConfig.pagePadding;
+
+    // Preserve visual reading order (top-to-bottom, left-to-right)
+    const ordered = [...stageBlocks].sort((a, b) =>
+      Math.abs(a.yPx - b.yPx) <= 18 ? a.xPercent - b.xPercent : a.yPx - b.yPx
+    );
+
+    let cursorX = padPct;
+    let cursorY = startY;
+    let rowMaxH = 0;
+
+    const updatedMap = new Map<string, MobileImageBlock>();
+    for (const blk of ordered) {
+      const wPct = Math.min(blk.widthPercent, 100 - padPct * 2);
+      if (cursorX > padPct && cursorX + wPct > 100 - padPct + 0.5) {
+        cursorX = padPct;
+        cursorY = Math.round(cursorY + rowMaxH + pageConfig.blockGap);
+        rowMaxH = 0;
+      }
+      const nextBlk: MobileImageBlock = {
+        ...blk,
+        xPercent: Number(cursorX.toFixed(2)),
+        yPx: cursorY,
+        widthPercent: Number(wPct.toFixed(2)),
+      };
+      updatedMap.set(blk.id, nextBlk);
+      const h = estimateBlockHeightPx(nextBlk, pageConfig.deviceWidth);
+      if (h > rowMaxH) rowMaxH = h;
+      cursorX += wPct + gapPct;
+    }
+
+    setStageBlocks((prev) => prev.map((b) => updatedMap.get(b.id) ?? b));
+  };
+
+  // Stack all blocks vertically centered using exact custom gap
+  const handleStackBlocksWithGap = () => {
+    if (stageBlocks.length === 0) return;
+    const startY = pageConfig.showHeaderBar ? 42 : pageConfig.pagePadding;
+    const ordered = [...stageBlocks].sort((a, b) => a.yPx - b.yPx);
+    let cursorY = startY;
+
+    const updatedMap = new Map<string, MobileImageBlock>();
+    for (const blk of ordered) {
+      const nextX = Number(Math.max(0, (100 - blk.widthPercent) / 2).toFixed(2));
+      const nextBlk: MobileImageBlock = {
+        ...blk,
+        xPercent: nextX,
+        yPx: Math.round(cursorY),
+      };
+      updatedMap.set(blk.id, nextBlk);
+      cursorY += estimateBlockHeightPx(nextBlk, pageConfig.deviceWidth) + pageConfig.blockGap;
+    }
+    setStageBlocks((prev) => prev.map((b) => updatedMap.get(b.id) ?? b));
+  };
+
+  const bringBlockToFront = (id: string) => {
+    setStageBlocks((prev) => {
+      const maxZ = prev.reduce((m, b) => Math.max(m, b.zIndex), 1);
+      return prev.map((b) => (b.id === id ? { ...b, zIndex: maxZ + 1 } : b));
+    });
+  };
+
+  const sendBlockToBack = (id: string) => {
+    setStageBlocks((prev) => {
+      const minZ = prev.reduce((m, b) => Math.min(m, b.zIndex), 1);
+      const targetZ = minZ > 1 ? minZ - 1 : 1;
+      if (minZ <= 1) {
+        return prev.map((b) => (b.id === id ? { ...b, zIndex: 1 } : { ...b, zIndex: b.zIndex + 1 }));
+      }
+      return prev.map((b) => (b.id === id ? { ...b, zIndex: targetZ } : b));
+    });
+  };
+
+  const removeStageBlock = useCallback(
+    (id: string) => {
+      setStageBlocks((prev) => {
+        const next = prev.filter((b) => b.id !== id);
+        if (selectedStageId === id) {
+          setSelectedStageId(next[next.length - 1]?.id ?? null);
+        }
+        return next;
+      });
+    },
+    [selectedStageId]
+  );
+
+  // Keyboard Delete / Backspace to remove selected Mobile 1 card when not typing inside an input
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (activeSource !== 'stage' || !selectedStageBlock) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        removeStageBlock(selectedStageBlock.id);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeSource, selectedStageBlock, removeStageBlock]);
 
   const handleAddLocalFiles = (files: FileList | File[]) => {
     const valid = Array.from(files).filter(
@@ -578,74 +748,6 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     handleSelectCatalogImage(item);
     setCustomUrlInput('');
     setShowUrlInput(false);
-  };
-
-  const pushStageBlockToMain = (
-    sourceBlock: MobileImageBlock,
-    placement: 'top' | 'bottom' | 'replace-selected'
-  ) => {
-    const cloned: MobileImageBlock = {
-      ...sourceBlock,
-      crop: { ...sourceBlock.crop },
-      id: `main-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    };
-
-    if (placement === 'replace-selected' && selectedMainBlock) {
-      setMainBlocks((prev) =>
-        prev.map((b) => (b.id === selectedMainBlock.id ? { ...cloned, id: b.id } : b))
-      );
-      setSelectedMainId(selectedMainBlock.id);
-      setEditingSource('main');
-      return;
-    }
-
-    setMainBlocks((prev) => (placement === 'top' ? [cloned, ...prev] : [...prev, cloned]));
-    setSelectedMainId(cloned.id);
-  };
-
-  const handleSyncAllMobile1ToMobile2 = () => {
-    if (stageBlocks.length === 0) return;
-    const clonedList = stageBlocks.map((b, idx) => ({
-      ...b,
-      crop: { ...b.crop },
-      id: `main-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-    }));
-    setMainBlocks(clonedList);
-    setSelectedMainId(clonedList[0]?.id ?? null);
-  };
-
-  const moveBlockInList = (zone: 'stage' | 'main', id: string, dir: -1 | 1) => {
-    const setter = zone === 'main' ? setMainBlocks : setStageBlocks;
-    setter((prev) => {
-      const idx = prev.findIndex((b) => b.id === id);
-      if (idx < 0) return prev;
-      const target = Math.max(0, Math.min(prev.length - 1, idx + dir));
-      if (target === idx) return prev;
-      const copy = [...prev];
-      const [item] = copy.splice(idx, 1);
-      copy.splice(target, 0, item);
-      return copy;
-    });
-  };
-
-  const removeBlockFromList = (zone: 'stage' | 'main', id: string) => {
-    if (zone === 'main') {
-      setMainBlocks((prev) => {
-        const next = prev.filter((b) => b.id !== id);
-        if (selectedMainId === id) {
-          setSelectedMainId(next[0]?.id ?? null);
-        }
-        return next;
-      });
-    } else {
-      setStageBlocks((prev) => {
-        const next = prev.filter((b) => b.id !== id);
-        if (selectedStageId === id) {
-          setSelectedStageId(next[0]?.id ?? null);
-        }
-        return next;
-      });
-    }
   };
 
   // Interactive crop drag handlers in Left Workbench
@@ -739,15 +841,6 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     selectedBlock?.naturalHeight,
   ]);
 
-  const getInitialLeftPercent = (blk: MobileImageBlock): number => {
-    if (blk.leftPercent !== null && blk.leftPercent !== undefined) {
-      return Math.max(0, Math.min(100 - blk.widthPercent, blk.leftPercent));
-    }
-    if (blk.align === 'center') return Math.max(0, (100 - blk.widthPercent) / 2);
-    if (blk.align === 'right') return Math.max(0, 100 - blk.widthPercent);
-    return 0;
-  };
-
   const startStageTransform = (
     e: React.PointerEvent<HTMLElement>,
     mode: StageTransformMode,
@@ -758,12 +851,8 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     setSelectedStageId(blk.id);
     setEditingSource('stage');
 
-    const screenRect = mobile1ScreenRef.current?.getBoundingClientRect();
-    const innerW = screenRect
-      ? Math.max(140, screenRect.width - pageConfig.pagePadding * 2)
-      : 320;
-    const slotWidthPx =
-      blk.colSpan === 'half' ? Math.max(80, (innerW - pageConfig.blockGap) / 2) : innerW;
+    const canvasRect = mobile1CanvasRef.current?.getBoundingClientRect();
+    const canvasWidthPx = canvasRect && canvasRect.width > 0 ? canvasRect.width : pageConfig.deviceWidth;
 
     const cardEl = e.currentTarget.closest('[data-stage-card]') as HTMLElement | null;
     const cardRect = cardEl?.getBoundingClientRect();
@@ -776,100 +865,174 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
       startX: e.clientX,
       startY: e.clientY,
       startWidthPct: blk.widthPercent,
-      startLeftPct: getInitialLeftPercent(blk),
-      startMarginTop: blk.marginTop,
-      slotWidthPx,
+      startXPercent: blk.xPercent,
+      startYPx: blk.yPx,
+      canvasWidthPx,
       centerX,
       centerY,
     });
   };
 
-  // Direct Mobile 1 drag/resize/rotate pointer tracking
+  // Free-form Mobile 1 pointer drag (anywhere + overlap + magnetic snap guides), resize (10..100%), and rotate knob
   useEffect(() => {
     if (!stageTransform) return;
+
+    const scale = stageTransform.canvasWidthPx / pageConfig.deviceWidth;
+    const padPct = (pageConfig.pagePadding / pageConfig.deviceWidth) * 100;
+    const gapPct = (pageConfig.blockGap / pageConfig.deviceWidth) * 100;
+    const headerTop = pageConfig.showHeaderBar ? 42 : pageConfig.pagePadding;
 
     const handlePointerMove = (e: PointerEvent) => {
       const dxPx = e.clientX - stageTransform.startX;
       const dyPx = e.clientY - stageTransform.startY;
-      const dxPct = (dxPx / Math.max(80, stageTransform.slotWidthPx)) * 100;
+      const dxPct = (dxPx / Math.max(120, stageTransform.canvasWidthPx)) * 100;
+      const dyRefPx = dyPx / Math.max(0.25, scale);
 
-      setStageBlocks((prev) =>
-        prev.map((blk) => {
-          if (blk.id !== stageTransform.blockId) return blk;
+      let activeVGuide: number | null = null;
+      let activeHGuide: number | null = null;
 
-          if (stageTransform.mode === 'move') {
-            const maxLeft = Math.max(0, 100 - blk.widthPercent);
-            const nextLeft = Math.max(
-              0,
-              Math.min(maxLeft, Number((stageTransform.startLeftPct + dxPct).toFixed(1)))
-            );
-            const nextTop = Math.max(
-              0,
-              Math.min(320, Math.round(stageTransform.startMarginTop + dyPx))
-            );
-            return {
-              ...blk,
-              leftPercent: nextLeft,
-              marginTop: nextTop,
-            };
-          }
+      setStageBlocks((prev) => {
+        const current = prev.find((b) => b.id === stageTransform.blockId);
+        if (!current) return prev;
+        const others = prev.filter((b) => b.id !== stageTransform.blockId);
 
-          if (stageTransform.mode === 'rotate') {
-            const rad = Math.atan2(
-              e.clientY - stageTransform.centerY,
-              e.clientX - stageTransform.centerX
-            );
-            let deg = normalizeRotation((rad * 180) / Math.PI + 90);
-            if (!e.shiftKey) {
-              for (const snap of [0, 90, -90, 180, -180]) {
-                if (Math.abs(deg - snap) <= 3) {
-                  deg = snap === -180 ? 180 : snap;
-                  break;
-                }
+        if (stageTransform.mode === 'move') {
+          const maxLeft = Math.max(0, 100 - current.widthPercent);
+          let nextX = Math.max(0, Math.min(maxLeft, stageTransform.startXPercent + dxPct));
+          let nextY = Math.max(0, Math.min(3500, stageTransform.startYPx + dyRefPx));
+
+          if (!e.shiftKey) {
+            // Magnetic X snapping (center, canvas padding edges, and other cards + custom gap)
+            const snapXPxThreshold = (7 / pageConfig.deviceWidth) * 100;
+            const centerTargetX = (100 - current.widthPercent) / 2;
+            const rightPadTargetX = Math.max(0, 100 - padPct - current.widthPercent);
+            const xCandidates: Array<{ x: number; guidePct: number }> = [
+              { x: padPct, guidePct: padPct },
+              { x: centerTargetX, guidePct: 50 },
+              { x: rightPadTargetX, guidePct: 100 - padPct },
+            ];
+            for (const o of others) {
+              xCandidates.push({ x: o.xPercent, guidePct: o.xPercent });
+              xCandidates.push({
+                x: o.xPercent + o.widthPercent + gapPct,
+                guidePct: o.xPercent + o.widthPercent + gapPct,
+              });
+              xCandidates.push({
+                x: o.xPercent - current.widthPercent - gapPct,
+                guidePct: o.xPercent - gapPct,
+              });
+            }
+
+            let bestXDist = snapXPxThreshold;
+            for (const cand of xCandidates) {
+              if (cand.x < 0 || cand.x > maxLeft) continue;
+              const d = Math.abs(nextX - cand.x);
+              if (d < bestXDist) {
+                bestXDist = d;
+                nextX = cand.x;
+                activeVGuide = cand.guidePct;
               }
             }
-            return { ...blk, rotation: deg };
+
+            // Magnetic Y snapping (top padding, other tops for rows, other bottoms + custom gap)
+            const snapYPxThreshold = 7;
+            const yCandidates: Array<{ y: number; guidePx: number }> = [
+              { y: headerTop, guidePx: headerTop },
+            ];
+            for (const o of others) {
+              const oh = estimateBlockHeightPx(o, pageConfig.deviceWidth);
+              yCandidates.push({ y: o.yPx, guidePx: o.yPx });
+              yCandidates.push({
+                y: o.yPx + oh + pageConfig.blockGap,
+                guidePx: o.yPx + oh + pageConfig.blockGap,
+              });
+            }
+            let bestYDist = snapYPxThreshold;
+            for (const cand of yCandidates) {
+              const d = Math.abs(nextY - cand.y);
+              if (d < bestYDist) {
+                bestYDist = d;
+                nextY = cand.y;
+                activeHGuide = cand.guidePx;
+              }
+            }
           }
 
-          if (stageTransform.mode === 'ne' || stageTransform.mode === 'se') {
-            const maxW = Math.max(15, 100 - stageTransform.startLeftPct);
-            const nextW = Math.round(
-              Math.max(15, Math.min(maxW, stageTransform.startWidthPct + dxPct))
-            );
-            return {
-              ...blk,
-              widthPercent: nextW,
-              leftPercent: Number(stageTransform.startLeftPct.toFixed(1)),
-            };
-          }
+          const snappedX = Number(nextX.toFixed(2));
+          const snappedY = Math.round(nextY);
+          return prev.map((blk) =>
+            blk.id === stageTransform.blockId
+              ? { ...blk, xPercent: snappedX, yPx: snappedY }
+              : blk
+          );
+        }
 
-          // 'nw' or 'sw': anchor right edge
-          const rightEdge = Math.min(
-            100,
-            stageTransform.startLeftPct + stageTransform.startWidthPct
+        if (stageTransform.mode === 'rotate') {
+          const rad = Math.atan2(
+            e.clientY - stageTransform.centerY,
+            e.clientX - stageTransform.centerX
           );
-          const nextLeft = Math.max(
-            0,
-            Math.min(rightEdge - 15, Number((stageTransform.startLeftPct + dxPct).toFixed(1)))
+          let deg = normalizeRotation((rad * 180) / Math.PI + 90);
+          if (!e.shiftKey) {
+            for (const snap of [0, 90, -90, 180, -180]) {
+              if (Math.abs(deg - snap) <= 4) {
+                deg = snap === -180 ? 180 : snap;
+                break;
+              }
+            }
+          }
+          return prev.map((blk) =>
+            blk.id === stageTransform.blockId ? { ...blk, canvasRotation: deg } : blk
           );
-          const nextW = Math.round(Math.max(15, Math.min(100, rightEdge - nextLeft)));
-          return {
-            ...blk,
-            widthPercent: nextW,
-            leftPercent: Number(nextLeft.toFixed(1)),
-          };
-        })
-      );
+        }
+
+        if (stageTransform.mode === 'ne' || stageTransform.mode === 'se') {
+          const maxW = Math.max(10, 100 - stageTransform.startXPercent);
+          const nextW = Number(
+            Math.max(10, Math.min(maxW, stageTransform.startWidthPct + dxPct)).toFixed(1)
+          );
+          return prev.map((blk) =>
+            blk.id === stageTransform.blockId ? { ...blk, widthPercent: nextW } : blk
+          );
+        }
+
+        // 'nw' or 'sw': anchor right edge
+        const rightEdge = Math.min(
+          100,
+          stageTransform.startXPercent + stageTransform.startWidthPct
+        );
+        const nextX = Math.max(
+          0,
+          Math.min(rightEdge - 10, stageTransform.startXPercent + dxPct)
+        );
+        const nextW = Number(Math.max(10, Math.min(100, rightEdge - nextX)).toFixed(1));
+        return prev.map((blk) =>
+          blk.id === stageTransform.blockId
+            ? { ...blk, widthPercent: nextW, xPercent: Number(nextX.toFixed(2)) }
+            : blk
+        );
+      });
+
+      setSnapGuides({ verticalPct: activeVGuide, horizontalPx: activeHGuide });
     };
 
-    const handlePointerUp = () => setStageTransform(null);
+    const handlePointerUp = () => {
+      setStageTransform(null);
+      setSnapGuides({ verticalPct: null, horizontalPx: null });
+    };
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
     };
-  }, [stageTransform]);
+  }, [
+    stageTransform,
+    pageConfig.deviceWidth,
+    pageConfig.pagePadding,
+    pageConfig.blockGap,
+    pageConfig.showHeaderBar,
+  ]);
 
   const handleCheckOutputSize = async (): Promise<RenderedImageOutput | null> => {
     if (!selectedBlock) return null;
@@ -945,7 +1108,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `main-mobile-page-${pageConfig.deviceWidth}px.png`;
+      a.download = `mobile-page-${pageConfig.deviceWidth}px.png`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
@@ -982,7 +1145,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     [mainBlocks]
   );
 
-  // Sync Mobile 2 live state to server room immediately (even while blank so scanned phone stays blank until Mobile 2 fills)
+  // Auto-sync live Mobile 2 state to server room immediately
   useEffect(() => {
     let cancelled = false;
     const innerHtml = generateMobilePageHtml(mainBlocks, pageConfig);
@@ -1062,14 +1225,14 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
     [isUnlocked, token, owner, repo, branch, mainBlocks, pageConfig]
   );
 
-  // Auto-commit HTML to GitHub whenever Mobile 2 changes or QR modal opens while connected
+  // Auto-commit live HTML to GitHub whenever Mobile 1 -> Mobile 2 changes or QR modal opens
   useEffect(() => {
     if (!autoSyncGitHub || !isUnlocked || !token || !owner || !repo) return;
     if (mainBlocks.length === 0 && !showQrModal) return;
 
     const timer = window.setTimeout(() => {
       void syncGitHubHtmlNow(false);
-    }, 750);
+    }, 850);
     return () => window.clearTimeout(timer);
   }, [autoSyncGitHub, isUnlocked, token, owner, repo, mainBlocks, pageConfig, showQrModal, syncGitHubHtmlNow]);
 
@@ -1285,8 +1448,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
               {filteredCatalog.map((item) => {
                 const isDrafting =
                   activeSource === 'draft' && draftBlock?.srcUrl === item.srcUrl;
-                const inMain = mainBlocks.some((b) => b.srcUrl === item.srcUrl);
-                const inStage = stageBlocks.some((b) => b.srcUrl === item.srcUrl);
+                const inCanvas = stageBlocks.some((b) => b.srcUrl === item.srcUrl);
                 return (
                   <button
                     key={item.id}
@@ -1296,11 +1458,9 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                     className={`group relative flex flex-col overflow-hidden rounded-md border text-left transition-colors ${
                       isDrafting
                         ? 'border-blue-600 ring-1 ring-blue-600'
-                        : inMain
+                        : inCanvas
                           ? 'border-emerald-500 bg-emerald-50/30 dark:border-emerald-500'
-                          : inStage
-                            ? 'border-blue-500 bg-blue-50/30 dark:border-blue-500'
-                            : 'border-slate-200 bg-white hover:border-slate-400 dark:border-slate-800 dark:bg-slate-950'
+                          : 'border-slate-200 bg-white hover:border-slate-400 dark:border-slate-800 dark:bg-slate-950'
                     }`}
                   >
                     <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100 dark:bg-slate-900">
@@ -1330,18 +1490,19 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
           )}
         </section>
 
-        {/* 2. Crop, Rotate, Size & Design Workbench */}
+        {/* 2. Crop, Rotate, Free Canvas Size & Design Workbench */}
         <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
           {!selectedBlock ? (
             <div className="flex flex-1 flex-col items-center justify-center py-8 text-center space-y-2">
               <Scissors className="h-6 w-6 text-slate-400" />
               <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                Step 1: Upar kisi bhi image par click karein
+                Upar kisi image par click karein
               </div>
               <p className="max-w-xs text-[11px] text-slate-500 dark:text-slate-400">
-                Yahan us image ka jo part chahiye usko crop / rotate / design karke seedha{' '}
-                <strong className="text-slate-700 dark:text-slate-200">Mobile 1</strong> me bhejein,
-                arrange karein aur <strong className="text-slate-700 dark:text-slate-200">Mobile 2</strong> me transfer karein.
+                Image ko crop/design karke{' '}
+                <strong className="text-slate-700 dark:text-slate-200">Mobile 1</strong> me bhejein.
+                Mobile 1 me kisi bhi image ko drag karke kahin bhi rakhein, chhota-bada karein ya overlap karein —{' '}
+                <strong className="text-slate-700 dark:text-slate-200">Mobile 2</strong> automatic live dikhayega.
               </p>
             </div>
           ) : (
@@ -1354,16 +1515,10 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                       className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                         activeSource === 'draft'
                           ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                          : activeSource === 'main'
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                            : 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                          : 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
                       }`}
                     >
-                      {activeSource === 'draft'
-                        ? 'Draft Part'
-                        : activeSource === 'main'
-                          ? 'Mobile 2'
-                          : 'Mobile 1'}
+                      {activeSource === 'draft' ? 'Draft Part' : 'Canvas Layer'}
                     </span>
                     <span className="truncate font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
                       {selectedBlock.sourceName}
@@ -1374,9 +1529,21 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                       Out: {selectedDims?.exportW}×{selectedDims?.exportH}px
                     </span>
                     <span>·</span>
-                    <span>Rot: {selectedBlock.rotation}°</span>
-                    <span>·</span>
-                    <span>W: {selectedBlock.widthPercent}%</span>
+                    <span>W: {Math.round(selectedBlock.widthPercent)}%</span>
+                    {activeSource === 'stage' && (
+                      <>
+                        <span>·</span>
+                        <span>
+                          X:{Math.round(selectedBlock.xPercent)}% Y:{Math.round(selectedBlock.yPx)}px
+                        </span>
+                        {selectedBlock.canvasRotation !== 0 && (
+                          <>
+                            <span>·</span>
+                            <span>Tilt:{selectedBlock.canvasRotation}°</span>
+                          </>
+                        )}
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -1449,6 +1616,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                           updateSelectedBlock((blk) => ({
                             ...blk,
                             rotation: 0,
+                            canvasRotation: 0,
                             flipH: false,
                             flipV: false,
                             cropPreset: 'original',
@@ -1473,7 +1641,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                               rotation: normalizeRotation(blk.rotation - 90),
                             }))
                           }
-                          title="Rotate 90° Left"
+                          title="Rotate Source 90° Left"
                           className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                         >
                           <RotateCcw className="h-3 w-3" />
@@ -1487,7 +1655,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                               rotation: normalizeRotation(blk.rotation + 90),
                             }))
                           }
-                          title="Rotate 90° Right"
+                          title="Rotate Source 90° Right"
                           className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                         >
                           <RotateCw className="h-3 w-3" />
@@ -1733,7 +1901,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                   </div>
                 )}
 
-                {/* TAB 2: SIZE & FIT */}
+                {/* TAB 2: SIZE, FREE POSITION, OVERLAP & FIT */}
                 {studioTab === 'size' && (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950">
@@ -1758,7 +1926,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                           }`}
                         >
                           <Minimize2 className="h-3 w-3" />
-                          Full Image (No Crop)
+                          Full Image
                         </button>
                         <button
                           type="button"
@@ -1779,26 +1947,23 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                       <div className="space-y-1.5">
                         <div className="flex justify-between text-[11px]">
                           <span className="font-medium text-slate-700 dark:text-slate-300">
-                            Size in Mobile
+                            Card Width
                           </span>
                           <span className="font-mono font-semibold text-blue-600 tabular-nums">
-                            {selectedBlock.widthPercent}%
+                            {Math.round(selectedBlock.widthPercent)}%
                           </span>
                         </div>
                         <input
                           type="range"
-                          min={15}
+                          min={10}
                           max={100}
-                          value={selectedBlock.widthPercent}
+                          value={Math.round(selectedBlock.widthPercent)}
                           onChange={(e) => {
                             const val = Number(e.target.value);
                             updateSelectedBlock((blk) => ({
                               ...blk,
                               widthPercent: val,
-                              leftPercent:
-                                blk.leftPercent !== null
-                                  ? Math.min(blk.leftPercent, 100 - val)
-                                  : null,
+                              xPercent: Math.min(blk.xPercent, Math.max(0, 100 - val)),
                             }));
                           }}
                           className="h-1.5 w-full accent-blue-600"
@@ -1812,14 +1977,11 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                                 updateSelectedBlock((blk) => ({
                                   ...blk,
                                   widthPercent: p.value,
-                                  leftPercent:
-                                    blk.leftPercent !== null
-                                      ? Math.min(blk.leftPercent, 100 - p.value)
-                                      : null,
+                                  xPercent: Math.min(blk.xPercent, Math.max(0, 100 - p.value)),
                                 }))
                               }
                               className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                                selectedBlock.widthPercent === p.value
+                                Math.round(selectedBlock.widthPercent) === p.value
                                   ? 'border-slate-900 bg-slate-900 text-white dark:border-blue-600 dark:bg-blue-600'
                                   : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                               }`}
@@ -1830,154 +1992,179 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="space-y-1.5">
-                        <span className="block text-[11px] font-medium text-slate-700 dark:text-slate-300">
-                          Row Placement &amp; Align
-                        </span>
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-medium text-slate-700 dark:text-slate-300">
+                            Overlap Layer &amp; Tilt
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                            Z:{selectedBlock.zIndex} · {selectedBlock.canvasRotation}°
+                          </span>
+                        </div>
                         <div className="flex gap-1">
                           <button
                             type="button"
-                            onClick={() => updateSelectedBlock((blk) => ({ ...blk, colSpan: 'full' }))}
-                            className={`inline-flex flex-1 items-center justify-center gap-1 rounded border py-1 text-[11px] font-medium ${
-                              selectedBlock.colSpan === 'full'
-                                ? 'border-slate-900 bg-slate-900 text-white dark:border-blue-600 dark:bg-blue-600'
-                                : 'border-slate-200 text-slate-700 dark:border-slate-700 dark:text-slate-300'
-                            }`}
+                            disabled={activeSource !== 'stage'}
+                            onClick={() => bringBlockToFront(selectedBlock.id)}
+                            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-slate-200 bg-white py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                           >
-                            <Square className="h-3 w-3" />
-                            Full Row
+                            <ArrowUp className="h-3 w-3" />
+                            Bring Front
                           </button>
                           <button
                             type="button"
-                            onClick={() => updateSelectedBlock((blk) => ({ ...blk, colSpan: 'half' }))}
-                            className={`inline-flex flex-1 items-center justify-center gap-1 rounded border py-1 text-[11px] font-medium ${
-                              selectedBlock.colSpan === 'half'
-                                ? 'border-slate-900 bg-slate-900 text-white dark:border-blue-600 dark:bg-blue-600'
-                                : 'border-slate-200 text-slate-700 dark:border-slate-700 dark:text-slate-300'
-                            }`}
+                            disabled={activeSource !== 'stage'}
+                            onClick={() => sendBlockToBack(selectedBlock.id)}
+                            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-slate-200 bg-white py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                           >
-                            <Columns2 className="h-3 w-3" />
-                            2-Col Half
+                            <ArrowDown className="h-3 w-3" />
+                            Send Back
                           </button>
                         </div>
-
-                        <div className="inline-flex w-full rounded-md border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-950">
-                          {(
-                            [
-                              { id: 'left', icon: AlignLeft },
-                              { id: 'center', icon: AlignCenter },
-                              { id: 'right', icon: AlignRight },
-                            ] as const
-                          ).map((item) => {
-                            const Icon = item.icon;
-                            return (
-                              <button
-                                key={item.id}
-                                type="button"
-                                onClick={() =>
-                                  updateSelectedBlock((blk) => ({
-                                    ...blk,
-                                    align: item.id,
-                                    leftPercent: null,
-                                  }))
-                                }
-                                className={`flex flex-1 items-center justify-center rounded py-1 ${
-                                  selectedBlock.leftPercent === null &&
-                                  selectedBlock.align === item.id
-                                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                                    : 'text-slate-500'
-                                }`}
-                              >
-                                <Icon className="h-3.5 w-3.5" />
-                              </button>
-                            );
-                          })}
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] text-slate-500">Tilt</span>
+                          <input
+                            type="range"
+                            min={-180}
+                            max={180}
+                            value={selectedBlock.canvasRotation}
+                            onChange={(e) => {
+                              const deg = Number(e.target.value);
+                              updateSelectedBlock((blk) => ({ ...blk, canvasRotation: deg }));
+                            }}
+                            className="h-1.5 flex-1 accent-blue-600"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSelectedBlock((blk) => ({ ...blk, canvasRotation: 0 }))
+                            }
+                            className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                          >
+                            0°
+                          </button>
                         </div>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-3 border-t border-slate-200 pt-2.5 sm:grid-cols-2 dark:border-slate-800">
+                    {/* Free Coordinates + Image Gap */}
+                    <div className="grid grid-cols-3 gap-2 border-t border-slate-200 pt-2.5 text-[11px] dark:border-slate-800">
                       <div>
-                        <div className="flex justify-between text-[11px]">
-                          <span className="text-slate-600 dark:text-slate-400">Top Spacing</span>
-                          <span className="font-mono tabular-nums">{selectedBlock.marginTop}px</span>
+                        <div className="flex justify-between">
+                          <span className="text-slate-600 dark:text-slate-400">Left X</span>
+                          <span className="font-mono tabular-nums">{Math.round(selectedBlock.xPercent)}%</span>
                         </div>
                         <input
                           type="range"
                           min={0}
-                          max={240}
-                          value={selectedBlock.marginTop}
+                          max={Math.max(0, Math.round(100 - selectedBlock.widthPercent))}
+                          value={Math.round(selectedBlock.xPercent)}
                           onChange={(e) => {
                             const val = Number(e.target.value);
-                            updateSelectedBlock((blk) => ({ ...blk, marginTop: val }));
+                            updateSelectedBlock((blk) => ({ ...blk, xPercent: val }));
                           }}
                           className="mt-1 h-1.5 w-full accent-blue-600"
                         />
                       </div>
 
                       <div>
-                        <div className="mb-1 text-[11px] font-medium text-slate-600 dark:text-slate-400">
-                          File Pixel Width
+                        <div className="flex justify-between">
+                          <span className="text-slate-600 dark:text-slate-400">Top Y</span>
+                          <span className="font-mono tabular-nums">{Math.round(selectedBlock.yPx)}px</span>
                         </div>
-                        <div className="flex flex-wrap gap-1">
-                          {EXPORT_PIXEL_PRESETS.map((opt) => (
-                            <button
-                              key={opt.label}
-                              type="button"
-                              onClick={() =>
-                                updateSelectedBlock((blk) => ({ ...blk, targetMaxWidth: opt.maxW }))
-                              }
-                              className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                                selectedBlock.targetMaxWidth === opt.maxW
-                                  ? 'bg-slate-900 text-white dark:bg-blue-600'
-                                  : 'border border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
+                        <input
+                          type="range"
+                          min={0}
+                          max={Math.max(600, canvasHeightPx)}
+                          value={Math.round(selectedBlock.yPx)}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            updateSelectedBlock((blk) => ({ ...blk, yPx: val }));
+                          }}
+                          className="mt-1 h-1.5 w-full accent-blue-600"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-600 dark:text-slate-400">Image Gap</span>
+                          <span className="font-mono tabular-nums">{pageConfig.blockGap}px</span>
                         </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={48}
+                          value={pageConfig.blockGap}
+                          onChange={(e) =>
+                            setPageConfig((p) => ({ ...p, blockGap: Number(e.target.value) }))
+                          }
+                          className="mt-1 h-1.5 w-full accent-blue-600"
+                        />
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div className="inline-flex rounded-md bg-slate-100 p-0.5 dark:bg-slate-800">
-                        {(['webp', 'png', 'jpeg'] as OutputFormat[]).map((fmt) => (
+                    <div className="border-t border-slate-200 pt-2 dark:border-slate-800">
+                      <div className="mb-1 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Export Resolution &amp; Format
+                      </div>
+                      <div className="flex flex-wrap gap-1 mb-2">
+                        {EXPORT_PIXEL_PRESETS.map((opt) => (
                           <button
-                            key={fmt}
+                            key={opt.label}
                             type="button"
                             onClick={() =>
-                              updateSelectedBlock((blk) => ({ ...blk, outputFormat: fmt }))
+                              updateSelectedBlock((blk) => ({ ...blk, targetMaxWidth: opt.maxW }))
                             }
-                            className={`flex-1 rounded py-1 font-mono text-[10px] font-medium uppercase ${
-                              selectedBlock.outputFormat === fmt
-                                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
-                                : 'text-slate-600 dark:text-slate-400'
+                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                              selectedBlock.targetMaxWidth === opt.maxW
+                                ? 'bg-slate-900 text-white dark:bg-blue-600'
+                                : 'border border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                             }`}
                           >
-                            {fmt}
+                            {opt.label}
                           </button>
                         ))}
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] text-slate-500">Qual</span>
-                        <input
-                          type="range"
-                          min={40}
-                          max={100}
-                          disabled={selectedBlock.outputFormat === 'png'}
-                          value={selectedBlock.outputQuality}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            updateSelectedBlock((blk) => ({ ...blk, outputQuality: val }));
-                          }}
-                          className="h-1.5 flex-1 accent-blue-600 disabled:opacity-40"
-                        />
-                        <span className="w-8 text-right font-mono text-[10px] tabular-nums">
-                          {selectedBlock.outputFormat === 'png'
-                            ? 'Max'
-                            : `${selectedBlock.outputQuality}%`}
-                        </span>
+
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="inline-flex rounded-md bg-slate-100 p-0.5 dark:bg-slate-800">
+                          {(['webp', 'png', 'jpeg'] as OutputFormat[]).map((fmt) => (
+                            <button
+                              key={fmt}
+                              type="button"
+                              onClick={() =>
+                                updateSelectedBlock((blk) => ({ ...blk, outputFormat: fmt }))
+                              }
+                              className={`flex-1 rounded py-1 font-mono text-[10px] font-medium uppercase ${
+                                selectedBlock.outputFormat === fmt
+                                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                                  : 'text-slate-600 dark:text-slate-400'
+                              }`}
+                            >
+                              {fmt}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] text-slate-500">Qual</span>
+                          <input
+                            type="range"
+                            min={40}
+                            max={100}
+                            disabled={selectedBlock.outputFormat === 'png'}
+                            value={selectedBlock.outputQuality}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              updateSelectedBlock((blk) => ({ ...blk, outputQuality: val }));
+                            }}
+                            className="h-1.5 flex-1 accent-blue-600 disabled:opacity-40"
+                          />
+                          <span className="w-8 text-right font-mono text-[10px] tabular-nums">
+                            {selectedBlock.outputFormat === 'png'
+                              ? 'Max'
+                              : `${selectedBlock.outputQuality}%`}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -2279,21 +2466,23 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                   <>
                     <button
                       type="button"
-                      onClick={() => handleSendCurrentPartToMobile1('bottom')}
+                      onClick={() => handleSendCurrentPartToMobile1('below')}
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
                     >
                       <Send className="h-3.5 w-3.5" />
-                      Send Part to Mobile 1
+                      Send to Mobile 1
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSendCurrentPartToMobile1('top')}
-                      title="Send part to top of Mobile 1"
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                      Top M1
-                    </button>
+                    {stageBlocks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleSendCurrentPartToMobile1('beside')}
+                        title="Place beside selected image in the same row"
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        <LayoutGrid className="h-3.5 w-3.5" />
+                        Same Row
+                      </button>
+                    )}
                   </>
                 ) : (
                   <>
@@ -2305,17 +2494,15 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                       <Scissors className="h-3.5 w-3.5" />
                       Crop Another Part From Image
                     </button>
-                    {activeSource === 'stage' && (
-                      <button
-                        type="button"
-                        onClick={handleSyncAllMobile1ToMobile2}
-                        disabled={stageBlocks.length === 0}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
-                      >
-                        <ArrowRight className="h-3.5 w-3.5" />
-                        Transfer to Mobile 2
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => removeStageBlock(selectedBlock.id)}
+                      title="Delete selected layer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Remove
+                    </button>
                   </>
                 )}
               </div>
@@ -2324,11 +2511,11 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
         </section>
       </div>
 
-      {/* RIGHT PANE (7/12): IDENTICAL FULL-HEIGHT DUAL MOBILE SCREENS */}
+      {/* RIGHT PANE (7/12): FREE-FORM MOBILE 1 (EDIT) -> AUTO-SYNCED MOBILE 2 (READ-ONLY OUTPUT) */}
       <div className="grid min-h-0 grid-cols-1 gap-2.5 md:grid-cols-2 xl:col-span-7">
-        {/* MOBILE 1: STAGE, ARRANGE (UP/DOWN/SMALL/BIG) & DIRECT HANDLES */}
+        {/* MOBILE 1: TRUE FREE-FORM DRAG, RESIZE, OVERLAP & ROTATE CANVAS */}
         <section className="flex min-h-0 flex-col rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
-          {/* Single Compact Aligned Header Bar (40px) */}
+          {/* Compact Top Toolbar (Clean Header, Zero Floating Card Icons) */}
           <div className="mb-2 flex min-h-[38px] shrink-0 flex-wrap items-center justify-between gap-1 border-b border-slate-100 pb-2 dark:border-slate-800">
             <div className="flex items-center gap-1.5">
               <Smartphone className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
@@ -2338,6 +2525,27 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
               <span className="font-mono text-[11px] text-slate-400 tabular-nums">
                 ({stageBlocks.length})
               </span>
+
+              {/* Custom Gap Input */}
+              <label
+                title="Gap between images (px)"
+                className="ml-1 inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+              >
+                <span>Gap</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={48}
+                  value={pageConfig.blockGap}
+                  onChange={(e) =>
+                    setPageConfig((p) => ({
+                      ...p,
+                      blockGap: Math.max(0, Math.min(48, Number(e.target.value) || 0)),
+                    }))
+                  }
+                  className="w-8 bg-transparent text-center font-mono text-[10px] font-semibold text-slate-900 focus:outline-none dark:text-slate-100"
+                />
+              </label>
             </div>
 
             <div className="flex flex-wrap items-center gap-1">
@@ -2345,65 +2553,53 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                 <>
                   <button
                     type="button"
-                    title="Move Selected Up"
-                    onClick={() => moveBlockInList('stage', selectedStageBlock.id, -1)}
-                    className="rounded border border-slate-200 bg-slate-50 p-1 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    title="Bring Forward (Overlay Top)"
+                    onClick={() => bringBlockToFront(selectedStageBlock.id)}
+                    className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
-                    <ArrowUp className="h-3 w-3" />
+                    Front
                   </button>
                   <button
                     type="button"
-                    title="Move Selected Down"
-                    onClick={() => moveBlockInList('stage', selectedStageBlock.id, 1)}
-                    className="rounded border border-slate-200 bg-slate-50 p-1 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    title="Send Backward"
+                    onClick={() => sendBlockToBack(selectedStageBlock.id)}
+                    className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
-                    <ArrowDown className="h-3 w-3" />
+                    Back
                   </button>
                   <button
                     type="button"
-                    title="Toggle 1-Col / 2-Col Width"
-                    onClick={() =>
-                      setStageBlocks((prev) =>
-                        prev.map((b) =>
-                          b.id === selectedStageBlock.id
-                            ? { ...b, colSpan: b.colSpan === 'full' ? 'half' : 'full' }
-                            : b
-                        )
-                      )
-                    }
-                    className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    title="Remove selected image"
+                    onClick={() => removeStageBlock(selectedStageBlock.id)}
+                    className="rounded border border-red-200 bg-red-50 p-1 text-red-600 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
                   >
-                    {selectedStageBlock.colSpan === 'full' ? '1-Col' : '2-Col'}
-                  </button>
-                  <button
-                    type="button"
-                    title="Rotate +90°"
-                    onClick={() =>
-                      setStageBlocks((prev) =>
-                        prev.map((b) =>
-                          b.id === selectedStageBlock.id
-                            ? { ...b, rotation: normalizeRotation(b.rotation + 90) }
-                            : b
-                        )
-                      )
-                    }
-                    className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                  >
-                    90°
+                    <Trash2 className="h-3 w-3" />
                   </button>
                 </>
               )}
 
-              <button
-                type="button"
-                disabled={stageBlocks.length === 0}
-                onClick={handleSyncAllMobile1ToMobile2}
-                title="Transfer full Mobile 1 layout to Mobile 2"
-                className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-40 whitespace-nowrap"
-              >
-                <ArrowRight className="h-3 w-3" />
-                Transfer → M2
-              </button>
+              {stageBlocks.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    title="Auto-pack small images side by side into multi-image rows with exact Gap"
+                    onClick={handleAutoArrangeRows}
+                    className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <LayoutGrid className="h-3 w-3" />
+                    Rows
+                  </button>
+                  <button
+                    type="button"
+                    title="Stack all images vertically with exact Gap"
+                    onClick={handleStackBlocksWithGap}
+                    className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <Rows3 className="h-3 w-3" />
+                    Stack
+                  </button>
+                </>
+              )}
 
               {stageBlocks.length > 0 && (
                 <button
@@ -2412,7 +2608,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                     setStageBlocks([]);
                     setSelectedStageId(null);
                   }}
-                  title="Clear Mobile 1"
+                  title="Clear Mobile 1 & Mobile 2"
                   className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -2429,236 +2625,202 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
             >
               {/* Identical Status Bar */}
               <div className="flex h-7 shrink-0 items-center justify-between bg-slate-900 px-5 text-[10px] font-medium text-slate-200">
-                <span className="font-mono">Mobile 1</span>
+                <span className="font-mono">Mobile 1 · Edit</span>
                 <div className="h-2.5 w-16 rounded-full bg-slate-950" />
                 <span className="font-mono tabular-nums">{pageConfig.deviceWidth}w</span>
               </div>
 
-              {/* Identical Screen Grid */}
+              {/* Scrollable Free-Form Mobile Canvas Viewport */}
               <div
-                ref={mobile1ScreenRef}
-                style={{
-                  backgroundColor: pageConfig.pageBg,
-                  padding: `${pageConfig.pagePadding}px`,
-                  gap: `${pageConfig.blockGap}px`,
-                }}
-                className="grid flex-1 grid-cols-2 content-start overflow-x-hidden overflow-y-auto select-none"
+                style={{ backgroundColor: pageConfig.pageBg }}
+                className="flex-1 overflow-x-hidden overflow-y-auto"
               >
-                {pageConfig.showHeaderBar && (
-                  <div
-                    className={`col-span-2 border-b pb-1.5 text-xs font-semibold ${
-                      pageConfig.pageBg === '#0f172a'
-                        ? 'border-slate-800 text-white'
-                        : 'border-slate-200 text-slate-900'
-                    }`}
-                  >
-                    {pageConfig.headerTitle || 'Mobile Page Preview'}
-                  </div>
-                )}
-
-                {stageBlocks.length === 0 ? (
-                  <div className="col-span-2 flex min-h-[420px] flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300/80 p-5 text-center">
-                    <Layers className="h-7 w-7 text-slate-400" />
-                    <div className="mt-2 text-xs font-semibold text-slate-700">
-                      Mobile 1 · Arrange &amp; Edit
+                <div
+                  ref={mobile1CanvasRef}
+                  onClick={() => setSelectedStageId(null)}
+                  style={{
+                    backgroundColor: pageConfig.pageBg,
+                    aspectRatio: `${pageConfig.deviceWidth} / ${canvasHeightPx}`,
+                  }}
+                  className="relative w-full select-none overflow-hidden"
+                >
+                  {pageConfig.showHeaderBar && (
+                    <div
+                      style={{
+                        paddingLeft: `${pageConfig.pagePadding}px`,
+                        paddingRight: `${pageConfig.pagePadding}px`,
+                      }}
+                      className={`relative z-[999] flex h-[40px] items-center border-b text-xs font-semibold ${
+                        pageConfig.pageBg === '#0f172a'
+                          ? 'border-slate-800 text-white'
+                          : 'border-slate-200 text-slate-900'
+                      }`}
+                    >
+                      {pageConfig.headerTitle || 'Mobile Page Preview'}
                     </div>
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      Left se cropped/designed part yahan bhejein. Kisko upar, kisko neeche, kisko chhota-bada ya rotate karna hai wahin direct drag karein.
-                    </p>
-                  </div>
-                ) : (
-                  stageBlocks.map((blk, idx) => {
-                    const isActive = activeSource === 'stage' && selectedStageBlock?.id === blk.id;
-                    const isDraggingThis = stageTransform?.blockId === blk.id;
-                    const hasDirectLeft =
-                      blk.leftPercent !== null && blk.leftPercent !== undefined;
-                    const clampedLeft = hasDirectLeft
-                      ? Math.max(0, Math.min(100 - blk.widthPercent, blk.leftPercent as number))
-                      : 0;
-                    const justifyClass = hasDirectLeft
-                      ? 'justify-start'
-                      : blk.align === 'left'
-                        ? 'justify-start'
-                        : blk.align === 'right'
-                          ? 'justify-end'
-                          : 'justify-center';
-                    const shadowClass =
-                      blk.shadow === 'elevated'
-                        ? 'shadow-lg'
-                        : blk.shadow === 'soft'
-                          ? 'shadow-sm'
-                          : blk.shadow === 'border'
-                            ? 'border border-slate-300'
-                            : '';
+                  )}
 
-                    return (
-                      <div
-                        key={blk.id}
-                        style={{ marginTop: `${blk.marginTop}px` }}
-                        className={`${blk.colSpan === 'half' ? 'col-span-1' : 'col-span-2'} flex w-full ${justifyClass}`}
-                      >
-                        <div
-                          data-stage-card={blk.id}
-                          onPointerDown={(e) => startStageTransform(e, 'move', blk)}
-                          onClick={() => {
-                            setSelectedStageId(blk.id);
-                            setEditingSource('stage');
-                          }}
-                          style={{
-                            width: `${blk.widthPercent}%`,
-                            marginLeft: hasDirectLeft ? `${clampedLeft}%` : undefined,
-                            touchAction: 'none',
-                          }}
-                          className={`group relative overflow-visible cursor-move ${
-                            isDraggingThis ? '' : 'transition-[box-shadow]'
-                          }`}
-                        >
-                          {/* Image Card Surface */}
-                          <div
-                            style={{
-                              padding: `${blk.padding}px`,
-                              backgroundColor: blk.frameBg,
-                              borderRadius: `${blk.borderRadius}px`,
-                            }}
-                            className={`overflow-hidden ${shadowClass} ${
-                              isActive
-                                ? 'ring-2 ring-blue-600 ring-offset-1'
-                                : 'hover:ring-1 hover:ring-blue-400'
-                            }`}
-                          >
-                            <RenderedBlockImage
-                              block={blk}
-                              onMeasured={(w, h) => updateBlockMeasuredSize('stage', blk.id, w, h)}
-                            />
-                            {blk.showCaption &&
-                              (blk.captionTitle || blk.captionSubtitle || blk.ctaLabel) && (
-                                <div className="px-1 pt-1.5 pb-0.5">
-                                  {blk.captionTitle && (
-                                    <div
-                                      className={`text-[11px] font-semibold ${
-                                        blk.frameBg === '#0f172a' || pageConfig.pageBg === '#0f172a'
-                                          ? 'text-white'
-                                          : 'text-slate-900'
-                                      }`}
-                                    >
-                                      {blk.captionTitle}
-                                    </div>
-                                  )}
-                                  {blk.captionSubtitle && (
-                                    <div className="text-[10px] text-slate-500">
-                                      {blk.captionSubtitle}
-                                    </div>
-                                  )}
-                                  {blk.ctaLabel && (
-                                    <span className="mt-1 inline-block rounded bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-white">
-                                      {blk.ctaLabel}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                          </div>
-
-                          {/* Direct Interactive Handles on Active Card */}
-                          {isActive && (
-                            <>
-                              {/* Top Rotation Knob */}
-                              <div className="pointer-events-none absolute -top-3.5 left-1/2 z-30 flex -translate-x-1/2 flex-col items-center">
-                                <button
-                                  type="button"
-                                  title="Drag to rotate directly (Shift for free angle)"
-                                  onPointerDown={(e) => startStageTransform(e, 'rotate', blk)}
-                                  style={{ touchAction: 'none' }}
-                                  className="pointer-events-auto flex h-5 w-5 items-center justify-center rounded-full border border-white bg-blue-600 text-white shadow-md hover:bg-blue-700 cursor-grab active:cursor-grabbing"
-                                >
-                                  <RotateCw className="h-3 w-3" />
-                                </button>
-                              </div>
-
-                              {/* 4 Corner Resize Handles */}
-                              {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
-                                <div
-                                  key={corner}
-                                  title="Drag corner to make smaller or bigger"
-                                  onPointerDown={(e) => startStageTransform(e, corner, blk)}
-                                  style={{ touchAction: 'none' }}
-                                  className={`absolute z-30 h-3.5 w-3.5 rounded-[2px] border-2 border-blue-600 bg-white shadow-sm ${
-                                    corner === 'nw'
-                                      ? '-top-1.5 -left-1.5 cursor-nwse-resize'
-                                      : corner === 'ne'
-                                        ? '-top-1.5 -right-1.5 cursor-nesw-resize'
-                                        : corner === 'sw'
-                                          ? '-bottom-1.5 -left-1.5 cursor-nesw-resize'
-                                          : '-bottom-1.5 -right-1.5 cursor-nwse-resize'
-                                  }`}
-                                />
-                              ))}
-
-                              {/* Live Readout Badge */}
-                              <div className="pointer-events-none absolute bottom-1 left-1 z-20 rounded bg-slate-950/85 px-1.5 py-0.5 font-mono text-[9px] font-medium text-white tabular-nums">
-                                #{idx + 1} · {Math.round(blk.widthPercent)}% · {blk.rotation}°
-                              </div>
-                            </>
-                          )}
-
-                          {/* Quick Card Actions: Reorder Up/Down + Send to Top/Bottom of M2 + Delete */}
-                          <div
-                            onPointerDown={(e) => e.stopPropagation()}
-                            className={`absolute top-1 right-1 z-30 flex items-center gap-0.5 rounded bg-slate-950/85 p-0.5 transition-opacity ${
-                              isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              title="Move Up"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                moveBlockInList('stage', blk.id, -1);
-                              }}
-                              className="rounded p-1 text-white hover:bg-white/20 disabled:opacity-35"
-                            >
-                              <ArrowUp className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === stageBlocks.length - 1}
-                              title="Move Down"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                moveBlockInList('stage', blk.id, 1);
-                              }}
-                              className="rounded p-1 text-white hover:bg-white/20 disabled:opacity-35"
-                            >
-                              <ArrowDown className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              title="Send this card to Mobile 2"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                pushStageBlockToMain(blk, 'bottom');
-                              }}
-                              className="rounded p-1 text-emerald-300 hover:bg-emerald-600 hover:text-white"
-                            >
-                              <ArrowRight className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label="Delete card"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                removeBlockFromList('stage', blk.id);
-                              }}
-                              className="rounded p-1 text-red-300 hover:bg-red-600 hover:text-white"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          </div>
-                        </div>
+                  {stageBlocks.length === 0 ? (
+                    <div className="absolute inset-4 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300/80 p-5 text-center">
+                      <Layers className="h-7 w-7 text-slate-400" />
+                      <div className="mt-2 text-xs font-semibold text-slate-700">
+                        Free Mobile Canvas
                       </div>
-                    );
-                  })
-                )}
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Left se images bhejein. Har image ko freely kahin bhi drag, overlap, resize ya rotate karein — Mobile 2 me automatic live dikhega.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Magnetic Alignment Guides (only during active drag) */}
+                      {snapGuides.verticalPct !== null && (
+                        <div
+                          style={{ left: `${snapGuides.verticalPct}%` }}
+                          className="pointer-events-none absolute top-0 bottom-0 z-[950] w-px bg-blue-500/80"
+                        />
+                      )}
+                      {snapGuides.horizontalPx !== null && (
+                        <div
+                          style={{ top: `${(snapGuides.horizontalPx / canvasHeightPx) * 100}%` }}
+                          className="pointer-events-none absolute right-0 left-0 z-[950] h-px bg-blue-500/80"
+                        />
+                      )}
+
+                      {sortedStageBlocks.map((blk) => {
+                        const isActive =
+                          activeSource === 'stage' && selectedStageBlock?.id === blk.id;
+                        const isDraggingThis = stageTransform?.blockId === blk.id;
+                        const topPct = (blk.yPx / canvasHeightPx) * 100;
+                        const shadowClass =
+                          blk.shadow === 'elevated'
+                            ? 'shadow-lg'
+                            : blk.shadow === 'soft'
+                              ? 'shadow-sm'
+                              : blk.shadow === 'border'
+                                ? 'border border-slate-300'
+                                : '';
+
+                        return (
+                          <div
+                            key={blk.id}
+                            data-stage-card={blk.id}
+                            onPointerDown={(e) => startStageTransform(e, 'move', blk)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedStageId(blk.id);
+                              setEditingSource('stage');
+                            }}
+                            style={{
+                              position: 'absolute',
+                              left: `${blk.xPercent}%`,
+                              top: `${topPct}%`,
+                              width: `${blk.widthPercent}%`,
+                              zIndex: blk.zIndex,
+                              transform:
+                                blk.canvasRotation !== 0
+                                  ? `rotate(${blk.canvasRotation}deg)`
+                                  : undefined,
+                              transformOrigin: 'center center',
+                              touchAction: 'none',
+                            }}
+                            className={`overflow-visible cursor-move ${
+                              isDraggingThis ? '' : 'transition-[box-shadow]'
+                            }`}
+                          >
+                            {/* Clean Image Card Surface */}
+                            <div
+                              style={{
+                                padding: `${blk.padding}px`,
+                                backgroundColor: blk.frameBg,
+                                borderRadius: `${blk.borderRadius}px`,
+                              }}
+                              className={`overflow-hidden ${shadowClass} ${
+                                isActive
+                                  ? 'ring-2 ring-blue-600'
+                                  : 'hover:ring-1 hover:ring-blue-400'
+                              }`}
+                            >
+                              <RenderedBlockImage
+                                block={blk}
+                                onMeasured={(w, h) => updateBlockMeasuredSize('stage', blk.id, w, h)}
+                              />
+                              {blk.showCaption &&
+                                (blk.captionTitle || blk.captionSubtitle || blk.ctaLabel) && (
+                                  <div className="px-1 pt-1.5 pb-0.5">
+                                    {blk.captionTitle && (
+                                      <div
+                                        className={`text-[11px] font-semibold ${
+                                          blk.frameBg === '#0f172a' || pageConfig.pageBg === '#0f172a'
+                                            ? 'text-white'
+                                            : 'text-slate-900'
+                                        }`}
+                                      >
+                                        {blk.captionTitle}
+                                      </div>
+                                    )}
+                                    {blk.captionSubtitle && (
+                                      <div className="text-[10px] text-slate-500">
+                                        {blk.captionSubtitle}
+                                      </div>
+                                    )}
+                                    {blk.ctaLabel && (
+                                      <span className="mt-1 inline-block rounded bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-white">
+                                        {blk.ctaLabel}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                            </div>
+
+                            {/* Pure Minimalist Transform Handles Only (No Card Icon Bars) */}
+                            {isActive && (
+                              <>
+                                {/* Top Circular Rotation Knob */}
+                                <div className="pointer-events-none absolute -top-5 left-1/2 z-30 flex -translate-x-1/2 flex-col items-center">
+                                  <button
+                                    type="button"
+                                    title="Drag to rotate card (Shift for free angle)"
+                                    onPointerDown={(e) => startStageTransform(e, 'rotate', blk)}
+                                    style={{ touchAction: 'none' }}
+                                    className="pointer-events-auto flex h-4 w-4 items-center justify-center rounded-full border border-white bg-blue-600 text-white shadow cursor-grab active:cursor-grabbing"
+                                  >
+                                    <RotateCw className="h-2.5 w-2.5" />
+                                  </button>
+                                </div>
+
+                                {/* 4 Corner Resize Squares */}
+                                {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+                                  <div
+                                    key={corner}
+                                    title="Drag corner to shrink or enlarge"
+                                    onPointerDown={(e) => startStageTransform(e, corner, blk)}
+                                    style={{ touchAction: 'none' }}
+                                    className={`absolute z-30 h-3 w-3 rounded-[2px] border-2 border-blue-600 bg-white shadow-sm ${
+                                      corner === 'nw'
+                                        ? '-top-1.5 -left-1.5 cursor-nwse-resize'
+                                        : corner === 'ne'
+                                          ? '-top-1.5 -right-1.5 cursor-nesw-resize'
+                                          : corner === 'sw'
+                                            ? '-bottom-1.5 -left-1.5 cursor-nesw-resize'
+                                            : '-bottom-1.5 -right-1.5 cursor-nwse-resize'
+                                    }`}
+                                  />
+                                ))}
+
+                                {/* Live Coordinate Tooltip ONLY While Actively Dragging/Resizing/Rotating */}
+                                {isDraggingThis && (
+                                  <div className="pointer-events-none absolute -bottom-5 left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded bg-slate-950/90 px-1.5 py-0.5 font-mono text-[9px] font-medium text-white tabular-nums shadow">
+                                    {Math.round(blk.xPercent)}%, {Math.round(blk.yPx)}px · {Math.round(blk.widthPercent)}% · {blk.canvasRotation}°
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </>
+                  )}
+                </div>
               </div>
 
               {/* Identical Home Bar */}
@@ -2669,14 +2831,14 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
           </div>
         </section>
 
-        {/* MOBILE 2: FINAL OUTPUT MOBILE (EXACT SAME SIZE & CHROME AS MOBILE 1) */}
+        {/* MOBILE 2: AUTO-MIRRORED FINAL READ-ONLY OUTPUT */}
         <section className="flex min-h-0 flex-col rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
-          {/* Single Compact Aligned Header Bar (40px) */}
+          {/* Compact Top Header Bar */}
           <div className="mb-2 flex min-h-[38px] shrink-0 flex-wrap items-center justify-between gap-1 border-b border-slate-100 pb-2 dark:border-slate-800">
             <div className="flex items-center gap-1.5">
               <Smartphone className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
               <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                Mobile 2
+                Mobile 2 · Live
               </span>
               <span className="font-mono text-[11px] text-slate-400 tabular-nums">
                 ({mainBlocks.length})
@@ -2721,20 +2883,6 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => setCleanPreviewMode((p) => !p)}
-                title="Clean Preview Check"
-                className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
-                  cleanPreviewMode
-                    ? 'border-blue-600 bg-blue-600 text-white'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                }`}
-              >
-                <Eye className="h-3 w-3" />
-                {cleanPreviewMode ? 'Edit' : 'Check'}
-              </button>
-
-              <button
-                type="button"
                 onClick={() => void handleDownloadMobilePagePng()}
                 disabled={mainBlocks.length === 0 || isExportingPage}
                 title="Download Mobile 2 PNG"
@@ -2751,7 +2899,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowQrModal(true)}
-                title="Scan QR to view real mobile live preview (starts blank, updates automatically)"
+                title="Scan QR to view real mobile live preview (auto-updates live)"
                 className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
                   showQrModal || ghSyncStatus === 'synced'
                     ? 'border-emerald-600 bg-emerald-600 text-white'
@@ -2776,24 +2924,10 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                 )}
                 {copiedHtml ? 'Copied' : 'HTML'}
               </button>
-
-              {mainBlocks.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMainBlocks([]);
-                    setSelectedMainId(null);
-                  }}
-                  title="Clear Mobile 2"
-                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              )}
             </div>
           </div>
 
-          {/* Identical Full-Height Mobile 2 Shell */}
+          {/* Identical Full-Height Mobile 2 Read-Only Shell */}
           <div className="flex min-h-0 flex-1 items-stretch justify-center overflow-hidden">
             <div
               style={{ maxWidth: `${pageConfig.deviceWidth}px` }}
@@ -2806,100 +2940,85 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                 <span className="font-mono tabular-nums">{pageConfig.deviceWidth}w</span>
               </div>
 
-              {/* Identical Screen Grid */}
+              {/* Read-Only Auto-Mirrored Free Canvas Output */}
               <div
-                style={{
-                  backgroundColor: pageConfig.pageBg,
-                  padding: `${pageConfig.pagePadding}px`,
-                  gap: `${pageConfig.blockGap}px`,
-                }}
-                className="grid flex-1 grid-cols-2 content-start overflow-x-hidden overflow-y-auto"
+                style={{ backgroundColor: pageConfig.pageBg }}
+                className="flex-1 overflow-x-hidden overflow-y-auto"
               >
-                {pageConfig.showHeaderBar && (
-                  <div
-                    className={`col-span-2 border-b pb-1.5 text-xs font-semibold ${
-                      pageConfig.pageBg === '#0f172a'
-                        ? 'border-slate-800 text-white'
-                        : 'border-slate-200 text-slate-900'
-                    }`}
-                  >
-                    {pageConfig.headerTitle || 'Mobile Page Preview'}
-                  </div>
-                )}
-
-                {mainBlocks.length === 0 ? (
-                  <div className="col-span-2 flex min-h-[420px] flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300/80 p-5 text-center">
-                    <Smartphone className="h-7 w-7 text-slate-400" />
+                <div
+                  style={{
+                    backgroundColor: pageConfig.pageBg,
+                    aspectRatio: `${pageConfig.deviceWidth} / ${canvasHeightPx}`,
+                  }}
+                  className="relative w-full overflow-hidden"
+                >
+                  {pageConfig.showHeaderBar && (
                     <div
-                      className={`mt-2 text-xs font-semibold ${
-                        pageConfig.pageBg === '#0f172a' ? 'text-slate-200' : 'text-slate-800'
+                      style={{
+                        paddingLeft: `${pageConfig.pagePadding}px`,
+                        paddingRight: `${pageConfig.pagePadding}px`,
+                      }}
+                      className={`relative z-[999] flex h-[40px] items-center border-b text-xs font-semibold ${
+                        pageConfig.pageBg === '#0f172a'
+                          ? 'border-slate-800 text-white'
+                          : 'border-slate-200 text-slate-900'
                       }`}
                     >
-                      Mobile 2 · Final Output
+                      {pageConfig.headerTitle || 'Mobile Page Preview'}
                     </div>
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      Mobile 1 me sab set karne ke baad <strong>Transfer → M2</strong> dabayein, exact same preview yahan live dikhega.
-                    </p>
-                  </div>
-                ) : (
-                  mainBlocks.map((blk, idx) => {
-                    const isActive =
-                      !cleanPreviewMode &&
-                      activeSource === 'main' &&
-                      selectedMainBlock?.id === blk.id;
-                    const hasDirectLeft =
-                      blk.leftPercent !== null && blk.leftPercent !== undefined;
-                    const clampedLeft = hasDirectLeft
-                      ? Math.max(0, Math.min(100 - blk.widthPercent, blk.leftPercent as number))
-                      : 0;
-                    const justifyClass = hasDirectLeft
-                      ? 'justify-start'
-                      : blk.align === 'left'
-                        ? 'justify-start'
-                        : blk.align === 'right'
-                          ? 'justify-end'
-                          : 'justify-center';
-                    const shadowClass =
-                      blk.shadow === 'elevated'
-                        ? 'shadow-lg'
-                        : blk.shadow === 'soft'
-                          ? 'shadow-sm'
-                          : blk.shadow === 'border'
-                            ? 'border border-slate-300'
-                            : '';
+                  )}
 
-                    return (
+                  {mainBlocks.length === 0 ? (
+                    <div className="absolute inset-4 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300/80 p-5 text-center">
+                      <Smartphone className="h-7 w-7 text-slate-400" />
                       <div
-                        key={blk.id}
-                        style={{ marginTop: `${blk.marginTop}px` }}
-                        className={`${blk.colSpan === 'half' ? 'col-span-1' : 'col-span-2'} flex w-full ${justifyClass}`}
+                        className={`mt-2 text-xs font-semibold ${
+                          pageConfig.pageBg === '#0f172a' ? 'text-slate-200' : 'text-slate-800'
+                        }`}
                       >
+                        Mobile 2 · Live Output
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Mobile 1 me jo bhi set, drag, resize ya overlap karenge, exact clean output yahan live dikhega.
+                      </p>
+                    </div>
+                  ) : (
+                    sortedStageBlocks.map((blk) => {
+                      const topPct = (blk.yPx / canvasHeightPx) * 100;
+                      const shadowClass =
+                        blk.shadow === 'elevated'
+                          ? 'shadow-lg'
+                          : blk.shadow === 'soft'
+                            ? 'shadow-sm'
+                            : blk.shadow === 'border'
+                              ? 'border border-slate-300'
+                              : '';
+
+                      return (
                         <div
+                          key={blk.id}
                           onClick={() => {
-                            if (!cleanPreviewMode) {
-                              setSelectedMainId(blk.id);
-                              setEditingSource('main');
-                            }
+                            setSelectedStageId(blk.id);
+                            setEditingSource('stage');
                           }}
                           style={{
+                            position: 'absolute',
+                            left: `${blk.xPercent}%`,
+                            top: `${topPct}%`,
                             width: `${blk.widthPercent}%`,
-                            marginLeft: hasDirectLeft ? `${clampedLeft}%` : undefined,
+                            zIndex: blk.zIndex,
                             padding: `${blk.padding}px`,
                             backgroundColor: blk.frameBg,
                             borderRadius: `${blk.borderRadius}px`,
+                            transform:
+                              blk.canvasRotation !== 0
+                                ? `rotate(${blk.canvasRotation}deg)`
+                                : undefined,
+                            transformOrigin: 'center center',
                           }}
-                          className={`group relative overflow-hidden transition-all ${shadowClass} ${
-                            cleanPreviewMode
-                              ? ''
-                              : isActive
-                                ? 'cursor-pointer ring-2 ring-emerald-600 ring-offset-1'
-                                : 'cursor-pointer hover:ring-1 hover:ring-emerald-400'
-                          }`}
+                          className={`overflow-hidden cursor-pointer ${shadowClass}`}
                         >
-                          <RenderedBlockImage
-                            block={blk}
-                            onMeasured={(w, h) => updateBlockMeasuredSize('main', blk.id, w, h)}
-                          />
+                          <RenderedBlockImage block={blk} />
 
                           {blk.showCaption &&
                             (blk.captionTitle || blk.captionSubtitle || blk.ctaLabel) && (
@@ -2927,51 +3046,11 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                                 )}
                               </div>
                             )}
-
-                          {!cleanPreviewMode && (
-                            <div className="absolute top-1 right-1 flex items-center gap-0.5 rounded bg-slate-950/80 p-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-                              <button
-                                type="button"
-                                disabled={idx === 0}
-                                aria-label="Move up"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  moveBlockInList('main', blk.id, -1);
-                                }}
-                                className="rounded p-1 text-white hover:bg-white/20 disabled:opacity-35"
-                              >
-                                <ArrowUp className="h-3 w-3" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === mainBlocks.length - 1}
-                                aria-label="Move down"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  moveBlockInList('main', blk.id, 1);
-                                }}
-                                className="rounded p-1 text-white hover:bg-white/20 disabled:opacity-35"
-                              >
-                                <ArrowDown className="h-3 w-3" />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label="Remove from Mobile 2"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  removeBlockFromList('main', blk.id);
-                                }}
-                                className="rounded p-1 text-red-300 hover:bg-red-600 hover:text-white"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                              </button>
-                            </div>
-                          )}
                         </div>
-                      </div>
-                    );
-                  })
-                )}
+                      );
+                    })
+                  )}
+                </div>
               </div>
 
               {/* Identical Home Bar */}
@@ -3002,7 +3081,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                   </h3>
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Scan QR on your phone first (blank page opens), then transfer images into Mobile 2 to see them live on phone.
+                  Scan QR on your phone first (blank page opens), then arrange images in Mobile 1 to see exact Mobile 2 output live on phone.
                 </p>
               </div>
               <button
@@ -3075,7 +3154,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
                 >
                   {mainBlocks.length === 0
                     ? 'Blank Page Ready'
-                    : `Live (${mainBlocks.length} block${mainBlocks.length > 1 ? 's' : ''})`}
+                    : `Live (${mainBlocks.length} layer${mainBlocks.length > 1 ? 's' : ''})`}
                 </span>
               </div>
 
@@ -3153,7 +3232,7 @@ export const PageBuilderView: React.FC<PageBuilderViewProps> = ({
 
               {typeof window !== 'undefined' && window.location.hostname.startsWith('ais-dev-') && (
                 <div className="rounded bg-blue-50 px-2 py-1.5 text-[11px] text-blue-800 dark:bg-blue-950/40 dark:text-blue-300">
-                  Tip: On your public Render/deployed URL, scanning with any phone camera opens immediately without login.
+                  Tip: On your public Vercel/Render URL, scanning with any phone camera opens immediately without login.
                 </div>
               )}
             </div>
