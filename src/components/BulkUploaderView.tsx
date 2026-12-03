@@ -5,9 +5,11 @@ import {
   CheckCircle2,
   Copy,
   FolderPlus,
+  Gauge,
   ImagePlus,
   Loader2,
   RotateCcw,
+  SlidersHorizontal,
   Trash2,
   UploadCloud,
   X,
@@ -17,9 +19,13 @@ import {
   formatBytes,
   getExtensionFromFilename,
   getStemFromFilename,
+  JSDELIVR_MAX_BYTES,
   processImageForUpload,
   sanitizeFileStem,
   sanitizeFolderPath,
+  type EnhanceOutputFormat,
+  type ImageProcessMode,
+  type ProcessImageOptions,
 } from '../lib/imageUtils';
 
 export interface QueuedUploadItem {
@@ -34,6 +40,9 @@ export interface QueuedUploadItem {
   rawUrl?: string;
   uploadedPath?: string;
   finalBytes?: number;
+  estimatedBytes?: number;
+  estimatedDims?: string;
+  isEstimating?: boolean;
 }
 
 interface BulkUploaderViewProps {
@@ -52,6 +61,7 @@ interface BulkUploaderViewProps {
 
 type NamingMode = 'prefix' | 'original';
 type BatchCopyFormat = 'urls' | 'json' | 'markdown' | 'html';
+type SizeUnit = 'KB' | 'MB';
 
 const PRESET_CATEGORIES = ['shirt', 'pant', 'gift', 'shoes', 'accessories'];
 
@@ -76,8 +86,16 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
   const [prefixInput, setPrefixInput] = useState<string>('shirt');
   const [startNumber, setStartNumber] = useState<number>(1);
   const [zeroPad, setZeroPad] = useState<boolean>(false);
-  const [convertToWebp, setConvertToWebp] = useState<boolean>(true);
+
+  // Image quality, resolution, and size controls
+  const [processMode, setProcessMode] = useState<ImageProcessMode>('optimize-webp');
   const [webpQuality, setWebpQuality] = useState<number>(85);
+  const [scaleFactor, setScaleFactor] = useState<number>(2);
+  const [enhanceFormat, setEnhanceFormat] = useState<EnhanceOutputFormat>('png');
+  const [sharpenAmount, setSharpenAmount] = useState<number>(40);
+  const [useTargetSize, setUseTargetSize] = useState<boolean>(false);
+  const [targetSizeValue, setTargetSizeValue] = useState<string>('5');
+  const [targetSizeUnit, setTargetSizeUnit] = useState<SizeUnit>('MB');
 
   const [queue, setQueue] = useState<QueuedUploadItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -100,6 +118,33 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
   const suggestedFolders = Array.from(
     new Set([...existingFolders, ...recentFolders, ...PRESET_CATEGORIES])
   ).filter((f) => f && f !== 'root');
+
+  const parsedTargetBytes = (() => {
+    if (!useTargetSize) return null;
+    const num = Number(targetSizeValue);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    return targetSizeUnit === 'MB' ? Math.round(num * 1024 * 1024) : Math.round(num * 1024);
+  })();
+
+  const exceedsJsDelivrLimit = Boolean(parsedTargetBytes && parsedTargetBytes > JSDELIVR_MAX_BYTES);
+
+  const buildProcessOptions = (): ProcessImageOptions => ({
+    mode: processMode,
+    quality: processMode === 'optimize-webp' ? webpQuality / 100 : 0.96,
+    scaleFactor,
+    outputFormat: enhanceFormat,
+    sharpenAmount: sharpenAmount / 100,
+    targetSizeBytes: processMode === 'enhance-upscale' ? parsedTargetBytes : null,
+  });
+
+  // Invalidate cached estimates when processing settings change
+  useEffect(() => {
+    setQueue((prev) =>
+      prev.some((item) => item.estimatedBytes !== undefined)
+        ? prev.map((item) => ({ ...item, estimatedBytes: undefined, estimatedDims: undefined }))
+        : prev
+    );
+  }, [processMode, webpQuality, scaleFactor, enhanceFormat, sharpenAmount, useTargetSize, targetSizeValue, targetSizeUnit]);
 
   const computeBatchStem = (indexInBatch: number, file: File): string => {
     if (namingMode === 'original') {
@@ -199,14 +244,48 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
   };
 
   const getTargetExtension = (item: QueuedUploadItem): string => {
-    if (
-      convertToWebp &&
-      item.originalExt !== 'svg' &&
-      item.originalExt !== 'gif'
-    ) {
+    if (item.originalExt === 'svg' || item.originalExt === 'gif') {
+      return item.originalExt;
+    }
+    if (processMode === 'optimize-webp') {
       return 'webp';
     }
+    if (processMode === 'enhance-upscale') {
+      return enhanceFormat === 'jpeg' ? 'jpg' : enhanceFormat;
+    }
     return item.originalExt;
+  };
+
+  const estimateSingleItem = async (id: string) => {
+    const target = queue.find((item) => item.id === id);
+    if (!target) return;
+
+    setQueue((prev) =>
+      prev.map((q) => (q.id === id ? { ...q, isEstimating: true } : q))
+    );
+
+    try {
+      const processed = await processImageForUpload(target.file, buildProcessOptions());
+      setQueue((prev) =>
+        prev.map((q) =>
+          q.id === id
+            ? {
+                ...q,
+                isEstimating: false,
+                estimatedBytes: processed.sizeBytes,
+                estimatedDims:
+                  processed.width > 0 && processed.height > 0
+                    ? `${processed.width}×${processed.height}`
+                    : undefined,
+              }
+            : q
+        )
+      );
+    } catch {
+      setQueue((prev) =>
+        prev.map((q) => (q.id === id ? { ...q, isEstimating: false } : q))
+      );
+    }
   };
 
   const runUploadBatch = async (onlyFailed = false) => {
@@ -219,6 +298,7 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
 
     setIsUploading(true);
     let anySuccess = false;
+    const processOpts = buildProcessOptions();
 
     // GitHub Contents API commits sequentially to avoid branch ref conflicts
     for (const target of targets) {
@@ -227,10 +307,7 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
       );
 
       try {
-        const processed = await processImageForUpload(target.file, {
-          convertToWebp,
-          quality: webpQuality / 100,
-        });
+        const processed = await processImageForUpload(target.file, processOpts);
 
         const safeStem = sanitizeFileStem(target.stem);
         const fileName = `${safeStem}.${processed.extension}`;
@@ -257,6 +334,10 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
                   rawUrl: res.rawUrl,
                   uploadedPath: fullPath,
                   finalBytes: processed.sizeBytes,
+                  estimatedDims:
+                    processed.width > 0 && processed.height > 0
+                      ? `${processed.width}×${processed.height}`
+                      : q.estimatedDims,
                 }
               : q
           )
@@ -340,6 +421,15 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
       </div>
     );
   }
+
+  const previewExt =
+    processMode === 'optimize-webp'
+      ? 'webp'
+      : processMode === 'enhance-upscale'
+        ? enhanceFormat === 'jpeg'
+          ? 'jpg'
+          : enhanceFormat
+        : 'jpg';
 
   return (
     <div className="space-y-6">
@@ -515,41 +605,231 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs text-slate-500 dark:text-slate-400">
-              <span>
-                Target path preview:{' '}
-                <code className="font-mono text-slate-900 dark:text-slate-200">
-                  {cleanFolder}/{namingMode === 'prefix' ? `${sanitizeFileStem(prefixInput || 'img')}-${zeroPad ? String(startNumber).padStart(2, '0') : startNumber}` : 'my-image'}.{convertToWebp ? 'webp' : 'jpg'}
-                </code>
-              </span>
-
-              <div className="flex items-center gap-3">
-                <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={convertToWebp}
-                    onChange={(e) => setConvertToWebp(e.target.checked)}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                  />
-                  Optimize to WebP
-                </label>
-                {convertToWebp && (
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="range"
-                      min={55}
-                      max={98}
-                      value={webpQuality}
-                      onChange={(e) => setWebpQuality(Number(e.target.value))}
-                      aria-label="WebP compression quality"
-                      className="h-1.5 w-20 accent-blue-600"
-                    />
-                    <span className="font-mono tabular-nums">{webpQuality}%</span>
-                  </div>
-                )}
-              </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              Target path preview:{' '}
+              <code className="font-mono text-slate-900 dark:text-slate-200">
+                {cleanFolder}/{namingMode === 'prefix' ? `${sanitizeFileStem(prefixInput || 'img')}-${zeroPad ? String(startNumber).padStart(2, '0') : startNumber}` : 'my-image'}.{previewExt}
+              </code>
             </div>
           </div>
+        </div>
+
+        {/* Quality, Upscaling & Target Size Controls */}
+        <div className="border-t border-slate-200 pt-4 space-y-4 dark:border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500" />
+              <span>Resolution, Quality & File Size Mode</span>
+            </div>
+
+            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+              {(
+                [
+                  { id: 'optimize-webp', label: 'Optimize WebP (Smaller)' },
+                  { id: 'enhance-upscale', label: 'Enhance & Upscale (Higher)' },
+                  { id: 'original', label: 'Original File' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setProcessMode(opt.id)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    processMode === opt.id
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {processMode === 'optimize-webp' && (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs dark:border-slate-800 dark:bg-slate-950">
+              <span className="text-slate-600 dark:text-slate-400">
+                Compresses images to lightweight WebP for fast ecommerce page loads.
+              </span>
+              <div className="flex items-center gap-2.5">
+                <label htmlFor="webp-quality" className="font-medium text-slate-700 dark:text-slate-300">
+                  Quality
+                </label>
+                <input
+                  id="webp-quality"
+                  type="range"
+                  min={50}
+                  max={98}
+                  value={webpQuality}
+                  onChange={(e) => setWebpQuality(Number(e.target.value))}
+                  className="h-1.5 w-28 accent-blue-600"
+                />
+                <span className="w-9 text-right font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                  {webpQuality}%
+                </span>
+              </div>
+            </div>
+          )}
+
+          {processMode === 'enhance-upscale' && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-4 dark:border-slate-800 dark:bg-slate-950">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                {/* Upscale Multiplier */}
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Resolution Upscale
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {[1, 2, 3, 4, 6].map((factor) => (
+                      <button
+                        key={factor}
+                        type="button"
+                        onClick={() => setScaleFactor(factor)}
+                        className={`flex-1 rounded-md py-1.5 font-mono text-xs font-medium transition-colors ${
+                          scaleFactor === factor
+                            ? 'bg-slate-900 text-white dark:bg-blue-600'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        {factor}x
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Output Format */}
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Output Format
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { id: 'png', label: 'PNG Lossless' },
+                        { id: 'jpeg', label: 'JPEG Max' },
+                        { id: 'webp', label: 'WebP Max' },
+                      ] as const
+                    ).map((fmt) => (
+                      <button
+                        key={fmt.id}
+                        type="button"
+                        onClick={() => setEnhanceFormat(fmt.id)}
+                        className={`flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          enhanceFormat === fmt.id
+                            ? 'bg-slate-900 text-white dark:bg-blue-600'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        {fmt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Edge Sharpening */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      Edge Crispness (Sharpen)
+                    </span>
+                    <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                      {sharpenAmount}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={sharpenAmount}
+                    onChange={(e) => setSharpenAmount(Number(e.target.value))}
+                    aria-label="Edge crispness sharpening"
+                    className="h-1.5 w-full accent-blue-600"
+                  />
+                </div>
+              </div>
+
+              {/* Custom Target Size */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-slate-800">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={useTargetSize}
+                      onChange={(e) => setUseTargetSize(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                    />
+                    <span>Custom Target Size</span>
+                  </label>
+
+                  {useTargetSize && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                        <input
+                          type="number"
+                          min={50}
+                          step={targetSizeUnit === 'MB' ? 0.5 : 50}
+                          value={targetSizeValue}
+                          onChange={(e) => setTargetSizeValue(e.target.value)}
+                          aria-label="Target file size"
+                          className="w-20 px-2.5 py-1 font-mono text-xs tabular-nums text-slate-900 focus:outline-none dark:bg-slate-900 dark:text-slate-100"
+                        />
+                        <select
+                          aria-label="Size unit"
+                          value={targetSizeUnit}
+                          onChange={(e) => setTargetSizeUnit(e.target.value as SizeUnit)}
+                          className="border-l border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          <option value="KB">KB</option>
+                          <option value="MB">MB</option>
+                        </select>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        {[
+                          { v: '500', u: 'KB' as const, label: '500 KB' },
+                          { v: '2', u: 'MB' as const, label: '2 MB' },
+                          { v: '5', u: 'MB' as const, label: '5 MB' },
+                          { v: '10', u: 'MB' as const, label: '10 MB' },
+                          { v: '20', u: 'MB' as const, label: '20 MB' },
+                        ].map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => {
+                              setTargetSizeValue(preset.v);
+                              setTargetSizeUnit(preset.u);
+                            }}
+                            className="rounded border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Max 6400px canvas upscale · jsDelivr serves up to 20 MB per file
+                </span>
+              </div>
+
+              {exceedsJsDelivrLimit && (
+                <div className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-400">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    Target exceeds 20 MB: jsDelivr CDN does not cache files larger than 20 MB (you would have to use GitHub Raw URL instead).
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {processMode === 'original' && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+              Uploads the exact original image file untouched without resizing or recompression.
+            </div>
+          )}
         </div>
       </div>
 
@@ -762,9 +1042,18 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
                             <span className="font-mono text-xs text-slate-500">.{targetExt}</span>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                            <span className="truncate max-w-[200px]">{item.file.name}</span>
+                            <span className="truncate max-w-[180px]">{item.file.name}</span>
                             <span>·</span>
-                            <span className="font-mono tabular-nums">{formatBytes(item.file.size)}</span>
+                            <span className="font-mono tabular-nums">
+                              {formatBytes(item.file.size)}
+                              {item.estimatedBytes !== undefined && (
+                                <span className="text-slate-900 dark:text-slate-100">
+                                  {' → '}
+                                  {formatBytes(item.estimatedBytes)}
+                                  {item.estimatedDims ? ` (${item.estimatedDims})` : ''}
+                                </span>
+                              )}
+                            </span>
                             <span>·</span>
                             <span className="font-mono truncate">{previewPath}</span>
                           </div>
@@ -803,6 +1092,18 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
 
                   {/* Row Actions */}
                   <div className="flex items-center gap-2 shrink-0">
+                    {item.status !== 'done' && item.status !== 'uploading' && processMode !== 'original' && (
+                      <button
+                        type="button"
+                        disabled={item.isEstimating}
+                        onClick={() => void estimateSingleItem(item.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                      >
+                        <Gauge className="h-3.5 w-3.5" />
+                        {item.isEstimating ? 'Testing...' : 'Test Size'}
+                      </button>
+                    )}
+
                     {item.status === 'uploading' && (
                       <span className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -814,6 +1115,7 @@ export const BulkUploaderView: React.FC<BulkUploaderViewProps> = ({
                       <>
                         <span className="font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
                           {item.finalBytes ? formatBytes(item.finalBytes) : ''}
+                          {item.estimatedDims ? ` · ${item.estimatedDims}` : ''}
                         </span>
                         <button
                           type="button"
