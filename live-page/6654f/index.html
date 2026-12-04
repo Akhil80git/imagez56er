@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Live Showcase — Floating Parallax Atelier</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      min-height: 100dvh;
+      background: #ffffff;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-text-size-adjust: 100%;
+    }
+    @media (min-width: 768px) {
+      html, body {
+        background: #ffffff;
+      }
+    }
+  </style>
+</head>
+<body>
+<style>
+  .gitcdn-scroll-strip { scrollbar-width: none; -ms-overflow-style: none; }
+  .gitcdn-scroll-strip::-webkit-scrollbar { display: none; }
+  @keyframes gitcdnFadeUp{0%{opacity:0;transform:translate3d(0,18px,0) scale(.985)}100%{opacity:1;transform:translate3d(0,0,0) scale(1)}}
+@keyframes gitcdnFloatY{0%,100%{transform:translate3d(0,0,0)}50%{transform:translate3d(0,-6px,0)}}
+@keyframes gitcdnKenBurns{0%,100%{transform:scale(1) translate3d(0,0,0)}50%{transform:scale(1.08) translate3d(-1.5%,-1%,0)}}
+@keyframes gitcdnPulseGlow{0%,100%{transform:scale(1);box-shadow:0 6px 20px rgba(37,99,235,.14)}50%{transform:scale(1.018);box-shadow:0 14px 32px rgba(37,99,235,.28)}}
+@keyframes gitcdnTiltSway{0%,100%{transform:rotate(-1.4deg)}50%{transform:rotate(1.4deg)}}
+@keyframes gitcdnShimmerSweep{0%{transform:translateX(-140%) skewX(-18deg)}55%,100%{transform:translateX(220%) skewX(-18deg)}}
+.gitcdn-anim-fade-up{animation:gitcdnFadeUp .72s cubic-bezier(.22,1,.36,1) both}
+.gitcdn-anim-float-y{animation:gitcdnFloatY 3.8s ease-in-out infinite;will-change:transform}
+.gitcdn-anim-pulse-glow{animation:gitcdnPulseGlow 3.2s ease-in-out infinite;will-change:transform,box-shadow}
+.gitcdn-anim-tilt-sway{animation:gitcdnTiltSway 4.6s ease-in-out infinite;transform-origin:center center;will-change:transform}
+.gitcdn-anim-hover-lift{transition:transform .36s cubic-bezier(.22,1,.36,1),box-shadow .36s ease}
+.gitcdn-anim-hover-lift:hover{transform:translate3d(0,-5px,0) scale(1.016)}
+.gitcdn-anim-ken-burns .gitcdn-kb-inner{animation:gitcdnKenBurns 11s ease-in-out infinite;transform-origin:center center;will-change:transform}
+.gitcdn-anim-shimmer-sweep{position:relative}
+.gitcdn-anim-shimmer-sweep::after{content:'';position:absolute;inset:0;width:45%;background:linear-gradient(90deg,transparent 0%,rgba(255,255,255,.38) 50%,transparent 100%);pointer-events:none;z-index:8;animation:gitcdnShimmerSweep 3.8s cubic-bezier(.4,0,.2,1) infinite}
+@media (prefers-reduced-motion:reduce){.gitcdn-anim-fade-up,.gitcdn-anim-float-y,.gitcdn-anim-pulse-glow,.gitcdn-anim-tilt-sway,.gitcdn-anim-ken-burns .gitcdn-kb-inner,.gitcdn-anim-shimmer-sweep::after{animation:none!important}}
+  .gitcdn-view-mobile { display: block; width: 100%; }
+  .gitcdn-view-desktop { display: none; width: 100%; }
+  .gitcdn-mobile-canvas { width: 100% !important; max-width: 100% !important; margin: 0 auto !important; box-sizing: border-box !important; }
+  @media (min-width: 640px) {
+    .gitcdn-mobile-canvas { max-width: 390px !important; }
+  }
+  @media (min-width: 768px) {
+    .gitcdn-view-mobile { display: none !important; }
+    .gitcdn-view-desktop { display: block !important; }
+    .gitcdn-desktop-canvas { width: 100% !important; max-width: 1280px !important; margin: 0 auto !important; box-sizing: border-box !important; }
+  }
+</style>
+<div class="gitcdn-view-mobile">
+<section class="gitcdn-mobile-canvas" style="position:relative;width:100%;max-width:390px;aspect-ratio:390 / 2328;margin:0 auto;box-sizing:border-box;overflow:hidden;background:#ffffff;font-family:system-ui,-apple-system,sans-serif;">
+  <div style="position:absolute;left:3.59%;top:0.601%;width:92.82%;z-index:1;box-sizing:border-box;">
+    <div class="gitcdn-anim-shimmer-sweep" style="padding:6px;background:#ffffff;border-radius:18px;box-shadow:0 12px 28px rgba(15, 23, 42, 0.16);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:346 / 260;overflow:hidden;border-radius:16px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:131.021%;left:0.000%;top:-15.511%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194404-2.webp" alt="Screenshot 2026-12-04 194404.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:3.59%;top:13.316%;width:29.23%;z-index:2;transform:rotate(-2deg);transform-origin:center center;box-sizing:border-box;">
+    <div class="gitcdn-anim-tilt-sway" style="padding:6px;background:#ffffff;border-radius:10px;box-shadow:0 12px 28px rgba(15, 23, 42, 0.16);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:266 / 332;overflow:hidden;border-radius:8px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:128.012%;height:100.000%;left:-14.006%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194357-3.webp" alt="Screenshot 2026-12-04 194357.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:35.38%;top:12.801%;width:29.23%;z-index:3;box-sizing:border-box;">
+    <div class="gitcdn-anim-float-y" style="padding:6px;background:#ffffff;border-radius:10px;box-shadow:0 12px 28px rgba(15, 23, 42, 0.16);border:none;overflow:hidden;box-sizing:border-box;animation-delay:180ms;">
+    <div style="position:relative;width:100%;aspect-ratio:270 / 337;overflow:hidden;border-radius:8px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;animation-delay:180ms;">
+        <div style="position:absolute;width:123.145%;height:100.000%;left:-11.573%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194349-4.webp" alt="Screenshot 2026-12-04 194349.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:67.17%;top:13.316%;width:29.23%;z-index:4;transform:rotate(2deg);transform-origin:center center;box-sizing:border-box;">
+    <div class="gitcdn-anim-tilt-sway" style="padding:6px;background:#ffffff;border-radius:10px;box-shadow:0 12px 28px rgba(15, 23, 42, 0.16);border:none;overflow:hidden;box-sizing:border-box;animation-delay:360ms;">
+    <div style="position:relative;width:100%;aspect-ratio:276 / 345;overflow:hidden;border-radius:8px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;animation-delay:360ms;">
+        <div style="position:absolute;width:123.913%;height:100.000%;left:-11.957%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194342-5.webp" alt="Screenshot 2026-12-04 194342.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:3.59%;top:19.716%;width:45.13%;z-index:6;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:342 / 345;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:100.000%;left:0.000%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194342-5.webp" alt="Screenshot 2026-12-04 194342.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:51.28%;top:19.716%;width:45.13%;z-index:7;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:340 / 342;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:100.000%;left:0.000%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194335-6.webp" alt="Screenshot 2026-12-04 194335.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:3.59%;top:27.792%;width:45.13%;z-index:8;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:335 / 335;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:101.791%;left:0.000%;top:-0.896%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194326-7.webp" alt="Screenshot 2026-12-04 194326.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:51.28%;top:27.792%;width:45.13%;z-index:9;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:340 / 342;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:100.000%;left:0.000%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194319-8.webp" alt="Screenshot 2026-12-04 194319.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:3.59%;top:35.825%;width:45.13%;z-index:10;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:343 / 342;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:100.000%;left:0.000%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194310-9.webp" alt="Screenshot 2026-12-04 194310.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:51.28%;top:35.825%;width:45.13%;z-index:11;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:342 / 341;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:100.000%;left:0.000%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194253-10.webp" alt="Screenshot 2026-12-04 194253.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:3.59%;top:43.771%;width:45.13%;z-index:12;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:335 / 335;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:101.493%;height:100.000%;left:-0.746%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194245-11.webp" alt="Screenshot 2026-12-04 194245.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:51.28%;top:43.771%;width:45.13%;z-index:13;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:330 / 330;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:102.121%;height:100.000%;left:-1.061%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194240-12.webp" alt="Screenshot 2026-12-04 194240.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:3.59%;top:51.761%;width:45.13%;z-index:14;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:335 / 335;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:102.388%;height:100.000%;left:-1.194%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194210-13.webp" alt="Screenshot 2026-12-04 194210.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:51.28%;top:51.761%;width:45.13%;z-index:15;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:332 / 332;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:102.410%;left:0.000%;top:-1.205%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194158-14.webp" alt="Screenshot 2026-12-04 194158.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:3.59%;top:59.751%;width:45.13%;z-index:16;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:328 / 328;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:102.439%;height:100.000%;left:-1.220%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194148-15.webp" alt="Screenshot 2026-12-04 194148.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:51.28%;top:59.751%;width:45.13%;z-index:17;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:335 / 332;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:100.000%;left:0.000%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194141-16.webp" alt="Screenshot 2026-12-04 194141.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:3.59%;top:67.741%;width:45.13%;z-index:18;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:335 / 335;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:101.493%;height:100.000%;left:-0.746%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194130-17.webp" alt="Screenshot 2026-12-04 194130.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:51.28%;top:67.741%;width:45.13%;z-index:19;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:330 / 330;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:103.636%;height:100.000%;left:-1.818%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194121-18.webp" alt="Screenshot 2026-12-04 194121.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:3.59%;top:75.730%;width:45.13%;z-index:20;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:687 / 687;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:117.322%;height:100.000%;left:-8.661%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-02-142155-19.webp" alt="Screenshot 2026-12-02 142155.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:51.28%;top:75.730%;width:45.13%;z-index:21;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:693 / 693;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:117.316%;height:100.000%;left:-8.658%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-02-142137-20.webp" alt="Screenshot 2026-12-02 142137.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:3.59%;top:83.720%;width:45.13%;z-index:22;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:697 / 697;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:115.638%;height:100.000%;left:-7.819%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-02-142116-21.webp" alt="Screenshot 2026-12-02 142116.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:51.28%;top:83.720%;width:45.13%;z-index:23;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:703 / 707;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:100.000%;left:0.000%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-02-141248-22.webp" alt="Screenshot 2026-12-02 141248.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:3.59%;top:91.753%;width:45.13%;z-index:24;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:647 / 647;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:103.864%;left:0.000%;top:-1.932%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-02-140947-23.webp" alt="Screenshot 2026-12-02 140947.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:51.28%;top:91.753%;width:45.13%;z-index:25;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:212 / 212;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:152.358%;height:100.000%;left:-26.179%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-213601-1.webp" alt="Screenshot 2026-12-04 213601.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+</section>
+</div>
+<div class="gitcdn-view-desktop">
+<section class="gitcdn-desktop-canvas" style="position:relative;width:100%;max-width:1280px;aspect-ratio:1280 / 2816;margin:0 auto;box-sizing:border-box;overflow:hidden;background:#ffffff;font-family:system-ui,-apple-system,sans-serif;">
+  <div style="position:absolute;left:2.50%;top:1.136%;width:95.00%;z-index:1;box-sizing:border-box;">
+    <div class="gitcdn-anim-shimmer-sweep" style="padding:6px;background:#ffffff;border-radius:18px;box-shadow:0 12px 28px rgba(15, 23, 42, 0.16);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:346 / 195;overflow:hidden;border-radius:16px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:174.695%;left:0.000%;top:-37.347%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194404-2.webp" alt="Screenshot 2026-12-04 194404.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:2.50%;top:26.598%;width:30.83%;z-index:2;transform:rotate(-2deg);transform-origin:center center;box-sizing:border-box;">
+    <div class="gitcdn-anim-tilt-sway" style="padding:6px;background:#ffffff;border-radius:10px;box-shadow:0 12px 28px rgba(15, 23, 42, 0.16);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:266 / 332;overflow:hidden;border-radius:8px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:128.012%;height:100.000%;left:-14.006%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194357-3.webp" alt="Screenshot 2026-12-04 194357.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:34.58%;top:26.172%;width:30.83%;z-index:3;box-sizing:border-box;">
+    <div class="gitcdn-anim-float-y" style="padding:6px;background:#ffffff;border-radius:10px;box-shadow:0 12px 28px rgba(15, 23, 42, 0.16);border:none;overflow:hidden;box-sizing:border-box;animation-delay:180ms;">
+    <div style="position:relative;width:100%;aspect-ratio:270 / 337;overflow:hidden;border-radius:8px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;animation-delay:180ms;">
+        <div style="position:absolute;width:123.145%;height:100.000%;left:-11.573%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194349-4.webp" alt="Screenshot 2026-12-04 194349.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:66.66%;top:26.598%;width:30.83%;z-index:4;transform:rotate(2deg);transform-origin:center center;box-sizing:border-box;">
+    <div class="gitcdn-anim-tilt-sway" style="padding:6px;background:#ffffff;border-radius:10px;box-shadow:0 12px 28px rgba(15, 23, 42, 0.16);border:none;overflow:hidden;box-sizing:border-box;animation-delay:360ms;">
+    <div style="position:relative;width:100%;aspect-ratio:276 / 345;overflow:hidden;border-radius:8px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;animation-delay:360ms;">
+        <div style="position:absolute;width:123.913%;height:100.000%;left:-11.957%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194342-5.webp" alt="Screenshot 2026-12-04 194342.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:2.50%;top:44.567%;width:22.81%;z-index:6;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:342 / 345;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:100.000%;left:0.000%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194342-5.webp" alt="Screenshot 2026-12-04 194342.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:26.56%;top:44.567%;width:22.81%;z-index:7;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:340 / 342;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:100.000%;left:0.000%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194335-6.webp" alt="Screenshot 2026-12-04 194335.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:50.62%;top:44.567%;width:22.81%;z-index:8;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:335 / 335;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:101.791%;left:0.000%;top:-0.896%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194326-7.webp" alt="Screenshot 2026-12-04 194326.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:74.68%;top:44.567%;width:22.81%;z-index:9;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:340 / 342;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:100.000%;left:0.000%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194319-8.webp" alt="Screenshot 2026-12-04 194319.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:2.50%;top:55.611%;width:22.81%;z-index:10;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:343 / 342;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:100.000%;left:0.000%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194310-9.webp" alt="Screenshot 2026-12-04 194310.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:26.56%;top:55.611%;width:22.81%;z-index:11;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:342 / 341;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:100.000%;left:0.000%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194253-10.webp" alt="Screenshot 2026-12-04 194253.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:50.62%;top:55.611%;width:22.81%;z-index:12;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:335 / 335;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:101.493%;height:100.000%;left:-0.746%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194245-11.webp" alt="Screenshot 2026-12-04 194245.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:74.68%;top:55.611%;width:22.81%;z-index:13;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:330 / 330;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:102.121%;height:100.000%;left:-1.061%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194240-12.webp" alt="Screenshot 2026-12-04 194240.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:2.50%;top:66.548%;width:22.81%;z-index:14;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:335 / 335;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:102.388%;height:100.000%;left:-1.194%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194210-13.webp" alt="Screenshot 2026-12-04 194210.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:26.56%;top:66.548%;width:22.81%;z-index:15;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:332 / 332;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:102.410%;left:0.000%;top:-1.205%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194158-14.webp" alt="Screenshot 2026-12-04 194158.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:50.62%;top:66.548%;width:22.81%;z-index:16;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:328 / 328;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:102.439%;height:100.000%;left:-1.220%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194148-15.webp" alt="Screenshot 2026-12-04 194148.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:74.68%;top:66.548%;width:22.81%;z-index:17;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:335 / 332;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:100.000%;left:0.000%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194141-16.webp" alt="Screenshot 2026-12-04 194141.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:2.50%;top:77.486%;width:22.81%;z-index:18;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:335 / 335;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:101.493%;height:100.000%;left:-0.746%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194130-17.webp" alt="Screenshot 2026-12-04 194130.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:26.56%;top:77.486%;width:22.81%;z-index:19;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:330 / 330;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:103.636%;height:100.000%;left:-1.818%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-194121-18.webp" alt="Screenshot 2026-12-04 194121.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:50.62%;top:77.486%;width:22.81%;z-index:20;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:687 / 687;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:117.322%;height:100.000%;left:-8.661%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-02-142155-19.webp" alt="Screenshot 2026-12-02 142155.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:74.68%;top:77.486%;width:22.81%;z-index:21;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:693 / 693;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:117.316%;height:100.000%;left:-8.658%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-02-142137-20.webp" alt="Screenshot 2026-12-02 142137.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:2.50%;top:88.423%;width:22.81%;z-index:22;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:697 / 697;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:115.638%;height:100.000%;left:-7.819%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-02-142116-21.webp" alt="Screenshot 2026-12-02 142116.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:26.56%;top:88.423%;width:22.81%;z-index:23;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:703 / 707;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:100.000%;left:0.000%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-02-141248-22.webp" alt="Screenshot 2026-12-02 141248.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:50.62%;top:88.423%;width:22.81%;z-index:24;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:647 / 647;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:100.000%;height:103.864%;left:0.000%;top:-1.932%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-02-140947-23.webp" alt="Screenshot 2026-12-02 140947.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+  <div style="position:absolute;left:74.68%;top:88.423%;width:22.81%;z-index:25;box-sizing:border-box;">
+    <div class="gitcdn-anim-hover-lift" style="padding:0px;background:transparent;border-radius:14px;box-shadow:0 4px 12px rgba(15, 23, 42, 0.08);border:none;overflow:hidden;box-sizing:border-box;">
+    <div style="position:relative;width:100%;aspect-ratio:212 / 212;overflow:hidden;border-radius:14px;">
+      <div class="gitcdn-kb-inner" style="position:relative;width:100%;height:100%;">
+        <div style="position:absolute;width:152.358%;height:100.000%;left:-26.179%;top:0.000%;">
+          <img src="https://cdn.jsdelivr.net/gh/Akhil80git/imagez56er@main/hostingImages/chat-pages/6654f/screenshot-2026-12-04-213601-1.webp" alt="Screenshot 2026-12-04 213601.png" loading="lazy" style="position:absolute;left:50%;top:50%;max-width:none;width:100.000%;height:100.000%;transform:translate(-50%, -50%) rotate(0deg) scaleX(1) scaleY(1);object-fit:cover;filter:brightness(100%) contrast(100%) saturate(100%);" />
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+</section>
+</div>
+<script>
+(function(){
+  if(window.__gitcdnMotionInit)return;window.__gitcdnMotionInit=true;
+  function initAutoStrips(){
+    var strips=document.querySelectorAll('.gitcdn-scroll-strip[data-autoplay="true"]');
+    strips.forEach(function(el){
+      if(el.dataset.boundAuto)return;el.dataset.boundAuto='1';
+      var paused=false,dir=1;
+      el.addEventListener('pointerenter',function(){paused=true;});
+      el.addEventListener('pointerleave',function(){paused=false;});
+      el.addEventListener('touchstart',function(){paused=true;},{passive:true});
+      el.addEventListener('touchend',function(){setTimeout(function(){paused=false;},1400);},{passive:true});
+      function tick(){
+        if(!paused && el.scrollWidth>el.clientWidth+4){
+          el.scrollLeft+=0.55*dir;
+          if(el.scrollLeft+el.clientWidth>=el.scrollWidth-2){dir=-1;}
+          else if(el.scrollLeft<=1){dir=1;}
+        }
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    });
+  }
+  if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',initAutoStrips);}
+  else{initAutoStrips();}
+})();
+</script>
+</body>
+</html>
