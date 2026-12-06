@@ -1,5 +1,5 @@
 {
-  "updatedAt": 1796401293993,
+  "updatedAt": 1796524130489,
   "pages": {
     "3849w": {
       "slug": "3849w",
@@ -14,6 +14,13 @@
       "ownerLabel": "Akhil80git",
       "path": "live-page/6654f/index.html",
       "updatedAt": 1796401293174
+    },
+    "2676d": {
+      "slug": "2676d",
+      "name": "Live Showcase — Champagne Silk Accordion Blades",
+      "ownerLabel": "Akhil80git",
+      "path": "live-page/2676d/index.html",
+      "updatedAt": 1796524130474
     }
   }
 }
